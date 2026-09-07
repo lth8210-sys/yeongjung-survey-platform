@@ -9,6 +9,7 @@ import {
   duplicateSurvey,
   fetchManagedSurveys,
   fetchPublishedSurveys,
+  fetchSharedViewerSurveys,
   fetchResponseCountForSurvey,
   getClosedSurveyMessage,
   getDraftSurveyMessage,
@@ -31,6 +32,7 @@ import {
 } from '../firebase/surveyTemplates';
 import { logger } from '../utils/logger';
 import { getPublicSurveyUrl } from '../utils/publicSurveyUrl';
+import { buildViewerSurveyLists } from '../utils/sharedSurveyList';
 
 function TemplateSaveModal({ survey, saving, onClose, onSave }) {
   const [name, setName] = useState(survey?.title ?? '');
@@ -114,8 +116,11 @@ function SurveyListPage() {
     user,
     firebaseStatusMessage,
     isFirebaseConfigured,
+    isSurveyOwner,
   } = useAuth();
   const [surveys, setSurveys] = useState([]);
+  const [sharedSurveys, setSharedSurveys] = useState([]);
+  const [activeListTab, setActiveListTab] = useState('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeSurveyId, setActiveSurveyId] = useState('');
@@ -158,12 +163,19 @@ function SurveyListPage() {
       setError('');
 
       let result;
+      let sharedResult = [];
       if (canAccessAdmin) {
         if (debugListLoad) console.log('경로: fetchManagedSurveys');
-        result = await fetchManagedSurveys(
+        const managedTask = fetchManagedSurveys(
           { uid: user?.uid, email: user?.email ?? '', role },
           { includeDeleted: showDeleted },
         );
+        // admin/super_admin은 기존 전체 관리 목록을 유지한다. creator/viewer만
+        // 자기 grant를 별도로 읽어 "같이 보는 설문" 탭에 표시한다.
+        const sharedTask = ['creator', 'viewer'].includes(role) && user?.uid
+          ? fetchSharedViewerSurveys(user.uid)
+          : Promise.resolve([]);
+        [result, sharedResult] = await Promise.all([managedTask, sharedTask]);
       } else {
         if (debugListLoad) console.log('경로: fetchPublishedSurveys (canAccessAdmin=false)');
         result = await fetchPublishedSurveys();
@@ -173,6 +185,7 @@ function SurveyListPage() {
       const hydrated = await hydrateSurveyResponseCounts(result);
       if (debugListLoad) console.log(`hydrateSurveyResponseCounts 후: ${hydrated.length}건`);
       setSurveys(hydrated);
+      setSharedSurveys(sharedResult.filter((survey) => !isSurveyOwner(survey)));
       if (debugListLoad) console.log('setSurveys 완료');
     } catch (loadError) {
       logger.error('설문 목록 조회 실패:', {
@@ -198,6 +211,12 @@ function SurveyListPage() {
   useEffect(() => {
     loadSurveys();
   }, [canAccessAdmin, firebaseStatusMessage, isFirebaseConfigured, profile, role, showDeleted, user?.email, user?.uid]);
+
+  useEffect(() => {
+    if (canAccessAdmin && !['creator', 'viewer'].includes(role)) {
+      setActiveListTab('all');
+    }
+  }, [canAccessAdmin, role]);
 
   const handleDuplicate = async (surveyId) => {
     try {
@@ -349,6 +368,21 @@ function SurveyListPage() {
     return <div className="empty-state">{error}</div>;
   }
 
+  const supportsViewerTabs = canAccessAdmin && ['creator', 'viewer'].includes(role);
+  const viewerSurveyLists = buildViewerSurveyLists({
+    managedSurveys: surveys,
+    sharedSurveys,
+    isOwner: isSurveyOwner,
+  });
+  const managedSurveys = supportsViewerTabs ? viewerSurveyLists.managed : surveys;
+  const sharedSurveyIds = new Set(viewerSurveyLists.shared.map((survey) => survey.id));
+  const allSurveys = supportsViewerTabs ? viewerSurveyLists.all : surveys;
+  const displayedSurveys = !supportsViewerTabs || activeListTab === 'all'
+    ? allSurveys
+    : activeListTab === 'managed'
+      ? managedSurveys
+      : viewerSurveyLists.shared;
+
   return (
     <section className="stack-section">
       <div className="section-heading">
@@ -361,7 +395,7 @@ function SurveyListPage() {
               : '게시 중이거나 마감된 설문만 목록에 표시됩니다.'}
           </p>
         </div>
-        {canAccessAdmin && (
+        {canAccessAdmin && !supportsViewerTabs && (
           <label className="field inline-field">
             <span>목록 보기</span>
             <select
@@ -375,9 +409,17 @@ function SurveyListPage() {
         )}
       </div>
 
+      {supportsViewerTabs && (
+        <div className="card-actions" role="tablist" aria-label="설문 목록 구분">
+          <button className={activeListTab === 'all' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('all')} role="tab" type="button">전체</button>
+          <button className={activeListTab === 'managed' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('managed')} role="tab" type="button">내가 관리하는 설문</button>
+          <button className={activeListTab === 'shared' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('shared')} role="tab" type="button">같이 보는 설문</button>
+        </div>
+      )}
+
       {templateMessage && <div className="inline-note">{templateMessage}</div>}
 
-      {surveys.length === 0 ? (
+      {displayedSurveys.length === 0 ? (
         <div className="empty-state">
           {canAccessAdmin
             ? '내가 만든 설문이 없습니다.'
@@ -385,7 +427,7 @@ function SurveyListPage() {
         </div>
       ) : (
         <div className="survey-grid">
-          {surveys.map((survey) => {
+          {displayedSurveys.map((survey) => {
             const normalizedStatus = normalizeSurveyStatus(survey.status);
             const deletedSurvey = isDeletedSurvey(survey);
             const statusMeta = getSurveyStatusMeta(normalizedStatus);
@@ -394,19 +436,31 @@ function SurveyListPage() {
             const canEditTarget = canEditSurvey(survey);
             const canViewResponsesTarget = canViewSurveyResponses(survey);
             const canChangeStatusTarget = canChangeSurveyStatus(survey);
+            const isSharedViewerSurvey = supportsViewerTabs &&
+              sharedSurveyIds.has(survey.id) && !isSurveyOwner(survey);
 
             return (
               <article className="survey-card" key={survey.id}>
                 <span className={statusMeta.className}>{statusMeta.label}</span>
                 <h2>{survey.title}</h2>
-                <p className="survey-card-description">
-                  {survey.description || '설문 설명이 아직 등록되지 않았습니다.'}
-                </p>
-                <small className="muted-label">폼 유형: {formTypeMeta.label}</small>
-                <small>질문 수 {survey.questions?.length ?? 0}개</small>
-                <small>{getSurveyCountDisplay(survey)}</small>
+                {!isSharedViewerSurvey && (
+                  <>
+                    <p className="survey-card-description">
+                      {survey.description || '설문 설명이 아직 등록되지 않았습니다.'}
+                    </p>
+                    <small className="muted-label">폼 유형: {formTypeMeta.label}</small>
+                    <small>질문 수 {survey.questions?.length ?? 0}개</small>
+                    <small>{getSurveyCountDisplay(survey)}</small>
+                  </>
+                )}
 
                 <div className="card-actions">
+                  {isSharedViewerSurvey ? (
+                    <Link className="primary-button" to={`/admin/surveys/${survey.id}/responses`}>
+                      결과 보기
+                    </Link>
+                  ) : (
+                    <>
                   {(normalizedStatus !== SURVEY_STATUSES.DRAFT || canEditTarget) && (
                     <Link className="primary-button" to={`/surveys/${survey.id}`}>
                       {normalizedStatus === SURVEY_STATUSES.CLOSED ? '설문 보기' : '설문 참여하기'}
@@ -502,9 +556,11 @@ function SurveyListPage() {
                       )}
                     </>
                   )}
+                    </>
+                  )}
                 </div>
 
-                {!deletedSurvey && canChangeStatusTarget && (
+                {!isSharedViewerSurvey && !deletedSurvey && canChangeStatusTarget && (
                   <label className="field inline-field">
                     <span>상태 변경</span>
                     <select
@@ -519,7 +575,7 @@ function SurveyListPage() {
                   </label>
                 )}
 
-                {normalizedStatus === SURVEY_STATUSES.CLOSED && (
+                {!isSharedViewerSurvey && normalizedStatus === SURVEY_STATUSES.CLOSED && (
                   <div className="inline-note">
                     {getClosedSurveyMessage(survey.formType)}
                     {quotaSummary.quotaEnabled && quotaSummary.maxResponses
@@ -530,13 +586,13 @@ function SurveyListPage() {
                   </div>
                 )}
 
-                {normalizedStatus === SURVEY_STATUSES.DRAFT && canAccessAdmin && (
+                {!isSharedViewerSurvey && normalizedStatus === SURVEY_STATUSES.DRAFT && canAccessAdmin && (
                   <div className="inline-note">
                     임시저장 상태입니다. {getDraftSurveyMessage(survey.formType)} 수정 후 게시중으로 바꾸면 공개 링크로 진행할 수 있습니다.
                   </div>
                 )}
 
-                {deletedSurvey && (
+                {!isSharedViewerSurvey && deletedSurvey && (
                   <div className="inline-note">
                     삭제된 설문입니다. 응답 기록은 유지되며, 필요하면 복구해서 다시 관리할 수 있습니다.
                   </div>

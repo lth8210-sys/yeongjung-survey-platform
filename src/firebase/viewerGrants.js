@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, collectionGroup, doc, getDoc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db, getFirebaseStatusMessage, isFirebaseConfigured } from './config';
 
 const MAX_VIEWER_GRANTS = 20;
@@ -39,6 +39,26 @@ export async function hasOwnActiveViewerGrant(surveyId, uid) {
   if (!surveyId || !uid) return false;
   const snapshot = await getDoc(doc(db, 'surveys', String(surveyId), 'viewerGrants', String(uid)));
   return snapshot.exists() && snapshot.data()?.uid === uid;
+}
+
+export function getSharedSurveyIdsFromViewerGrants(grants = []) {
+  return [...new Set(
+    grants
+      .map((grant) => grant?.ref?.parent?.parent?.id)
+      .filter(Boolean),
+  )];
+}
+
+// 결과 같이 보기 목록의 정본은 별도 projection이 아니라 기존 grant 문서다.
+// Rules가 resource.data.uid == request.auth.uid 를 증명할 수 있도록 반드시 uid equality를 둔다.
+export async function fetchOwnViewerGrantSurveyIds(uid) {
+  ready();
+  const normalizedUid = String(uid ?? '').trim();
+  if (!normalizedUid) return [];
+  const snapshot = await getDocs(
+    query(collectionGroup(db, 'viewerGrants'), where('uid', '==', normalizedUid)),
+  );
+  return getSharedSurveyIdsFromViewerGrants(snapshot.docs);
 }
 
 export async function syncViewerGrants({ surveyId, ownerUid, currentUids, nextUids, actor }) {

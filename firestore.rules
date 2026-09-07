@@ -788,6 +788,14 @@ service cloud.firestore {
       allow delete: if canEditSurveyById(surveyId);
     }
 
+    // "같이 보는 설문" 목록은 기존 grant 문서를 collection-group으로 자기 uid만
+    // 조회한다. 이 재귀 규칙은 list에만 적용하므로 survey별 owner/admin 관리 및
+    // viewer 단건 get 계약은 위의 더 구체적인 규칙을 그대로 유지한다.
+    match /{path=**}/viewerGrants/{targetUid} {
+      allow list: if isSignedIn() && hasUserDoc() && currentStatus() == 'active' &&
+        resource.data.uid == request.auth.uid;
+    }
+
     match /surveys/{surveyId}/quotaConfig/{configId} {
       allow read: if canReadSurveySubdoc(surveyId);
       allow create, update, delete: if canEditSurveySubdoc(surveyId);

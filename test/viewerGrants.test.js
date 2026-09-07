@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffViewerGrantUids, normalizeViewerGrantUids, searchStaffDirectory } from '../src/firebase/viewerGrants.js';
+import { diffViewerGrantUids, getSharedSurveyIdsFromViewerGrants, normalizeViewerGrantUids, searchStaffDirectory } from '../src/firebase/viewerGrants.js';
 
 describe('viewer grants', () => {
   it('rejects duplicate, owner, blank and over-limit grant inputs instead of silently normalizing them', () => {
@@ -13,5 +13,12 @@ describe('viewer grants', () => {
   });
   it('searches active minimal directory projections by display name only', () => {
     expect(searchStaffDirectory([{ uid: 'a', displayName: '가나다', active: true }, { uid: 'b', displayName: '라마', active: false }], '가')).toEqual([{ uid: 'a', displayName: '가나다', active: true }]);
+  });
+  it('derives unique parent survey ids from self grant snapshots', () => {
+    expect(getSharedSurveyIdsFromViewerGrants([
+      { ref: { parent: { parent: { id: 'survey-a' } } } },
+      { ref: { parent: { parent: { id: 'survey-a' } } } },
+      { ref: { parent: { parent: { id: 'survey-b' } } } },
+    ])).toEqual(['survey-a', 'survey-b']);
   });
 });

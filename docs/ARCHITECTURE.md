@@ -157,6 +157,7 @@ CSV / Excel / DOCX
 | `submitSurveyResponse` | `src/firebase/surveys.js` | 공개 응답 제출, response 생성, count 갱신 | 응답 제출, quotaCounts, responseCount |
 | `deleteSurveyResponse` | `src/firebase/surveys.js` | 응답 삭제와 관련 count 보정 | 응답 관리, quotaCounts 음수 방지 |
 | `fetchManagedSurveys` | `src/firebase/surveys.js` | role별 설문 목록 조회 | creator/staff/viewer 권한 |
+| `fetchSharedViewerSurveys` | `src/firebase/surveys.js` | 자기 viewerGrant collection-group 뒤 부모 survey 조회 | active self grant, parent survey read |
 | `fetchManagedRecentResponses` | `src/firebase/surveys.js` | 최근 응답 조회 | responses query, permission-denied |
 | `fetchResponsesForSurvey` | `src/firebase/surveys.js` | 설문별 응답 조회 | surveyId query, pagination |
 | `fetchManagedSurveyReports` | `src/firebase/surveys.js` | 결과보고서 목록 조회 | survey_reports query, role별 접근 |
@@ -174,7 +175,7 @@ CSV / Excel / DOCX
 - Firestore rules에서도 role과 상태를 다시 판정한다.
 - 클라이언트 role이 맞아도 query가 rules에서 증명되지 않으면 `permission-denied`가 발생한다.
 - 전체 collection list는 admin/super_admin 외에는 피한다.
-- creator/staff/viewer는 `surveyId`, `ownerUid`, `ownerEmail`, `visibility` 기반 query를 우선한다.
+- creator/staff/viewer는 `surveyId`, `ownerUid`, `ownerEmail`, `visibility` 기반 query를 우선한다. Viewer 공유 목록만 예외로 자기 UID equality `viewerGrants` collection-group query를 사용한다.
 
 ## Runtime Flow
 

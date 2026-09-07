@@ -20,6 +20,8 @@
 
 `viewerGrants`는 설문별 users 정본(active)과 grant를 함께 확인해 응답·보고서 read 및 허용된 결과 다운로드 audit만 허용한다. Viewer의 survey/response/quota/lock/grant/report write는 허용하지 않는다.
 
+공유 설문 목록의 collection-group list는 active 사용자 자신의 `uid` equality query만 허용한다. filter 없는 query나 다른 UID 조건은 Rules가 증명할 수 없어 거부되며, users 상태가 inactive/blocked가 되거나 grant가 삭제되면 다음 목록 read부터 즉시 차단된다.
+
 ### Owner Transfer 정본 계약
 
 - `ownerUid`가 있는 설문은 오직 `request.auth.uid == ownerUid`만 현재 담당자다. `ownerEmail`,
@@ -82,6 +84,7 @@ Firestore rules는 query 결과의 모든 문서가 허용된다는 것을 증�
 - 보고서 조회는 가능한 한 `where('surveyId', '==', surveyId)` 사용
 - creator 설문 목록은 `ownerUid`, `createdByUid`, `ownerEmail`, `createdByEmail` 기반 사용
 - staff/viewer 설문 목록은 `where('visibility', '==', 'organization')` 사용
+- 결과 같이 보기 목록은 `collectionGroup('viewerGrants').where('uid', '==', request.auth.uid)`만 사용
 - organization 공유 데이터는 `visibility` 기반으로 먼저 제한
 - 권한 오류 재현 시 DEV logger에서 실제 path 확인
 

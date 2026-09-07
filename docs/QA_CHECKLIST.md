@@ -273,6 +273,9 @@
 ## 권한
 
 - [ ] Viewer grant가 있는 active 직원만 해당 설문의 응답·통계·결과 export를 볼 수 있는가
+- [ ] active Viewer가 자기 `uid` equality collection-group query로만 같이 보는 설문을 조회하는가
+- [ ] filter 없는/다른 UID collection-group query와 inactive/blocked Viewer가 거부되는가
+- [ ] 같이 보는 설문 카드에 제목·상태·결과 보기만 있고 수정·삭제·복제·QR·상태 변경·재공유·인계가 없는가
 - [ ] grant 제거 또는 users.status 비활성화 후 Viewer read가 즉시 차단되는가
 - [ ] Viewer가 설문·응답·quota/lock·grant·보고서를 변경할 수 없는가
 
@@ -281,6 +284,7 @@
 - [ ] 새 Owner가 기존 Viewer인 경우 기존 viewerGrant가 transaction에서 제거되는가
 - [ ] 기본 인계 후 이전 Owner의 설문 수정·응답 취소/삭제·보고서/공유 설정이 차단되는가
 - [ ] 선택한 이전 Owner Viewer는 조회/다운로드만 가능하고 수정은 차단되는가
+- [ ] Owner Transfer 뒤 새 Owner는 내가 관리하는 설문에, Viewer 유지 이전 Owner는 같이 보는 설문에 표시되는가
 - [ ] 대상 선택에 users 원본 read나 email field가 필요하지 않은가
 
 - [ ] active creator/viewer/admin만 staff_directory active 목록을 조회할 수 있는가

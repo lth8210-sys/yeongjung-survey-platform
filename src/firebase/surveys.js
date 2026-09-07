@@ -19,6 +19,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, getFirebaseStatusMessage, isFirebaseConfigured } from './config';
+import { fetchOwnViewerGrantSurveyIds } from './viewerGrants';
 import { protectRespondentPii, protectAnswerFields } from './piiProtection';
 import { submitSurveyResponseViaServer } from './submitResponseServer';
 import {
@@ -1956,7 +1957,7 @@ export async function fetchPublishedSurveys(options = {}) {
   );
 }
 
-export async function fetchSurveyById(surveyId) {
+export async function fetchSurveyById(surveyId, options = {}) {
   ensureFirestoreReady();
   let snapshot;
 
@@ -1971,7 +1972,55 @@ export async function fetchSurveyById(surveyId) {
     return null;
   }
 
-  return hydrateSurveyQuotaData(mapSurveyDoc(snapshot));
+  const survey = mapSurveyDoc(snapshot);
+  return options.includeQuotaData === false ? survey : hydrateSurveyQuotaData(survey);
+}
+
+export async function fetchSharedViewerSurveys(uid) {
+  ensureFirestoreReady();
+  const surveyIds = await fetchOwnViewerGrantSurveyIds(uid);
+  const results = await Promise.allSettled(
+    surveyIds.map((surveyId) => fetchSurveyById(surveyId, { includeQuotaData: false })),
+  );
+  return results
+    .filter((result) => result.status === 'fulfilled' && result.value)
+    .map((result) => result.value);
+}
+
+// P1 permission-denied 재현은 DEV에서만 operation 이름과 Firestore code만 수집한다.
+// 주민/직원 식별정보, 응답 원문, 오류 message는 결과에 포함하지 않는다.
+export async function diagnoseViewerResultReads({ surveyId, uid }) {
+  if (!import.meta.env.DEV) {
+    throw new Error('Viewer read diagnostics are available only in development.');
+  }
+
+  ensureFirestoreReady();
+  const normalizedSurveyId = String(surveyId ?? '').trim();
+  const normalizedUid = String(uid ?? '').trim();
+  const results = [];
+  const exportSurvey = { id: normalizedSurveyId, title: '' };
+  const attempt = async (operation, read) => {
+    try {
+      await read();
+      results.push({ operation, status: 'ok' });
+    } catch (error) {
+      results.push({ operation, status: 'error', code: String(error?.code ?? 'unknown') });
+    }
+  };
+
+  await attempt('survey', async () => {
+    const snapshot = await getDoc(doc(db, 'surveys', normalizedSurveyId));
+    // title is used only to reproduce the legacy export fallback query; it is
+    // never returned or logged by this diagnostic.
+    exportSurvey.title = String(snapshot.data()?.title ?? '');
+  });
+  await attempt('quotaConfig', () => getDoc(doc(db, 'surveys', normalizedSurveyId, 'quotaConfig', 'main')));
+  await attempt('quotaCounts', () => getDoc(doc(db, 'surveys', normalizedSurveyId, 'quotaCounts', 'main')));
+  await attempt('viewerGrant', () => getDoc(doc(db, 'surveys', normalizedSurveyId, 'viewerGrants', normalizedUid)));
+  await attempt('responsesPage', () => fetchResponsesBySurveyId(normalizedSurveyId, { paginated: true, pageSize: 20 }));
+  await attempt('responsesExport', () => fetchAllResponsesForSurveyExport(exportSurvey));
+  await attempt('existingReport', () => fetchSurveyReport(normalizedSurveyId));
+  return results;
 }
 
 export async function getPublicSurvey(surveyId) {

@@ -7,6 +7,7 @@ import {
   anonymizeResponsePii,
   createAuditLog,
   detectPrivacyQuestions,
+  diagnoseViewerResultReads,
   changeSurveyStatus,
   deleteSurvey,
   deleteSurveyResponse,
@@ -860,6 +861,18 @@ function SurveyResponsesAdminPage() {
       }
       setError('');
       setMissingSurveyNotice('');
+      // P1 권한 진단은 DEV opt-in에서만 별도 read를 수행한다. 결과에는 operation
+      // label과 Firestore code만 남겨 실제 응답/직원 PII를 콘솔에 내보내지 않는다.
+      if (!append && import.meta.env.DEV && import.meta.env.VITE_VIEWER_READ_DIAGNOSTICS === 'true') {
+        try {
+          const operations = await diagnoseViewerResultReads({ surveyId, uid: user?.uid });
+          logger.debug('[Viewer read diagnostics]', { operations });
+        } catch (diagnosticError) {
+          logger.warn('[Viewer read diagnostics] unavailable', {
+            code: String(diagnosticError?.code ?? 'unknown'),
+          });
+        }
+      }
       const surveyResult = await fetchSurveyById(surveyId);
 
       const viewerAllowed = surveyResult && !canViewSurveyResponses(surveyResult)

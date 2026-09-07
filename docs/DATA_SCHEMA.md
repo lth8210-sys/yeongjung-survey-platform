@@ -14,6 +14,8 @@
 
 특정 설문의 결과 read/analyze/export grant다. 문서 ID와 `uid`는 대상 UID이며 `grantedByUid`, `createdAt`만 추가로 저장한다. users 정본이 active가 아니거나 grant가 삭제되면 접근은 즉시 사라진다.
 
+공유 설문 목록은 새 projection 없이 `collectionGroup('viewerGrants').where('uid', '==', request.auth.uid)`로 이 문서를 찾고, 각 부모 `surveys/{surveyId}`를 읽는다. `uid ASC` COLLECTION_GROUP index를 사용하며 목록 정렬은 survey를 받은 뒤 클라이언트에서 한다.
+
 | Field | 의미 |
 | --- | --- |
 | `uid` | Firebase Auth 사용자 UID |

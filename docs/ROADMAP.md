@@ -69,9 +69,7 @@ updatedAt: timestamp
 
 1. Viewer — 결과 같이 보기
 
-Viewer 1차는 staff_directory 선택 UI와 `surveys/{surveyId}/viewerGrants/{uid}` 권한 정본으로 완료했다. 공유받은 직원은 전달받은 응답관리 링크로 직접 진입해 결과를 read/analyze/export할 수 있다.
-
-후속 P2: **같이 보는 설문 통합 목록** — Viewer가 직접 응답관리 링크 외에도 공유받은 설문을 안전하게 찾을 수 있는 collection-group/index 또는 별도 설계를 검토한다.
+Viewer P1은 staff_directory 선택 UI와 `surveys/{surveyId}/viewerGrants/{uid}` 권한 정본, 그리고 설문 목록의 **같이 보는 설문**을 포함한다. 공유받은 직원은 별도 링크 없이 로그인 후 자기 UID equality collection-group grant query로 찾은 설문에서 결과를 read/analyze/export한다. 이 목록은 Viewer 기능 완료에 필요한 P1이며 P2가 아니다.
 2. Owner 인수인계
 
 Owner Transfer 1차는 `ownerUid`를 현재 담당자 권한의 유일한 정본으로 하여 구현한다. 인계 대상 선택은
