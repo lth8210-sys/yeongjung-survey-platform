@@ -54,6 +54,7 @@ import { fetchViewerGrantUids, hasOwnActiveViewerGrant, searchStaffDirectory, sy
 import { getOwnerTransferCandidates, resolveSurveyOwnerUid, transferSurveyOwner } from '../firebase/ownerTransfer';
 import { buildQuestionDisplayMap } from '../utils/questionNumbering';
 import { buildRawExportColumns, keepStoredResponseAnswerItems } from '../utils/rawExportColumns';
+import { getRevealedIdentityAnswer, isPhoneExportColumn } from '../utils/excelPiiExport';
 import { buildSurveyAnalytics, formatAverage } from '../utils/surveyAnalytics';
 import {
   maskAnswerByQuestion,
@@ -1406,6 +1407,31 @@ function SurveyResponsesAdminPage() {
     }
   };
 
+  // The response list intentionally keeps encrypted PII masked. Business Excel
+  // exports for an owner/admin obtain only the name and phone originals through
+  // the existing server-side reveal contract; the callable re-checks authority
+  // and writes its own pii_reveal audit record for every response.
+  const loadOriginalPiiForExcel = async (exportSource) => {
+    if (shouldMaskDownload) {
+      return {};
+    }
+
+    const protectedResponses = exportSource.filter(
+      (response) => response.respondent?.piiProtected === true,
+    );
+    const revealedEntries = await Promise.all(
+      protectedResponses.map(async (response) => {
+        const revealed = await revealResponsePii(response.id);
+        if (revealed?.piiProtected !== true) {
+          throw new Error('원본 개인정보를 확인할 수 없습니다.');
+        }
+        return [response.id, revealed];
+      }),
+    );
+
+    return Object.fromEntries(revealedEntries);
+  };
+
   const handleAnonymize = async (responseId) => {
     if (!responseId || !surveyHasPii) return;
     try {
@@ -1463,11 +1489,7 @@ function SurveyResponsesAdminPage() {
     }
   };
 
-  const handleRawCsvDownload = () => {
-    if (!survey) {
-      return;
-    }
-
+  const buildRawExportData = (revealedPiiByResponseId = {}) => {
     const exportSource = allResponses.length > 0 ? allResponses : responses;
     const orderedQuestions = buildRawExportColumns(survey.questions ?? [], exportSource);
     const addressQuestionId = survey.questions.find((question) => question.meta?.addressField)?.id ?? '';
@@ -1500,7 +1522,14 @@ function SurveyResponsesAdminPage() {
           if (originalLost && piiQuestionIds.has(item.questionId)) {
             return [item.questionId, '[원본 확인 불가]'];
           }
-          const formatted = formatSurveyAnswer(item.answer, item);
+          const revealedAnswer = getRevealedIdentityAnswer(
+            item,
+            revealedPiiByResponseId[response.id],
+          );
+          const formatted = formatSurveyAnswer(
+            revealedAnswer.found ? revealedAnswer.value : item.answer,
+            item,
+          );
           const masked =
             shouldMaskDownload && piiQuestionIds.has(item.questionId)
               ? maskAnswerByQuestion(formatted, item.questionTitle, item.questionType)
@@ -1523,6 +1552,22 @@ function SurveyResponsesAdminPage() {
       ];
     });
 
+    return {
+      exportSource,
+      headerRow,
+      dataRows,
+      phoneColumnIndexes: orderedQuestions
+        .map((question, index) => (isPhoneExportColumn(question) ? index + 9 : null))
+        .filter((index) => index !== null),
+    };
+  };
+
+  const handleRawCsvDownload = () => {
+    if (!survey) {
+      return;
+    }
+
+    const { exportSource, headerRow, dataRows } = buildRawExportData();
     withPrivacyCheck(() => {
       downloadCsv(`${survey.title}-응답원본.csv`, [headerRow, ...dataRows]);
       createAuditLog({
@@ -1535,6 +1580,30 @@ function SurveyResponsesAdminPage() {
           totalCount: exportSource.length,
         },
       });
+    });
+  };
+
+  const handleRawExcelDownload = () => {
+    if (!survey) {
+      return;
+    }
+
+    withPrivacyCheck(async () => {
+      try {
+        const exportSource = allResponses.length > 0 ? allResponses : responses;
+        const revealedPiiByResponseId = await loadOriginalPiiForExcel(exportSource);
+        const { headerRow, dataRows, phoneColumnIndexes } = buildRawExportData(revealedPiiByResponseId);
+        const { downloadResponseExportExcel } = await import('../utils/responseExportExcel');
+        await downloadResponseExportExcel({
+          filename: `${survey.title}-응답원본.xlsx`,
+          sheetName: '응답 원본',
+          headerRow,
+          dataRows,
+          phoneColumnIndexes,
+        });
+      } catch (excelError) {
+        console.error('[ResponseExportExcel] raw download failed', excelError);
+      }
     });
   };
 
@@ -1597,17 +1666,13 @@ function SurveyResponsesAdminPage() {
     ];
   };
 
-  const handleApplicantCsvDownload = () => {
-    if (!survey) {
-      return;
-    }
-
+  const buildApplicantExportRows = (exportRevealedPiiByResponseId = {}) => {
     const exportSource = allResponses.length > 0 ? allResponses : responses;
-    const rows = [
+    return [
       ['제출일', '이름', '연락처', '주요 항목', '처리 상태', '비고'],
       ...exportSource.map((response) => {
         const summary = extractApplicationResponseSummary(survey.questions, response, {
-          revealedPii: revealedPiiByResponseId[response.id],
+          revealedPii: exportRevealedPiiByResponseId[response.id] ?? revealedPiiByResponseId[response.id],
         });
         const [name, phone] = resolveCsvNameAndPhone(summary);
         return [
@@ -1620,6 +1685,15 @@ function SurveyResponsesAdminPage() {
         ];
       }),
     ];
+  };
+
+  const handleApplicantCsvDownload = () => {
+    if (!survey) {
+      return;
+    }
+
+    const rows = buildApplicantExportRows();
+    const exportSource = allResponses.length > 0 ? allResponses : responses;
 
     withPrivacyCheck(() => {
       downloadCsv(`${survey.title}-명단형.csv`, rows);
@@ -1636,11 +1710,31 @@ function SurveyResponsesAdminPage() {
     });
   };
 
-  const handleSlotCsvDownload = () => {
-    if (!survey || !selectedSlotFilter) {
+  const handleApplicantExcelDownload = () => {
+    if (!survey) {
       return;
     }
 
+    withPrivacyCheck(async () => {
+      try {
+        const exportSource = allResponses.length > 0 ? allResponses : responses;
+        const revealedPiiByResponseIdForExcel = await loadOriginalPiiForExcel(exportSource);
+        const [headerRow, ...dataRows] = buildApplicantExportRows(revealedPiiByResponseIdForExcel);
+        const { downloadResponseExportExcel } = await import('../utils/responseExportExcel');
+        await downloadResponseExportExcel({
+          filename: `${survey.title}-명단형.xlsx`,
+          sheetName: '명단형',
+          headerRow,
+          dataRows,
+          phoneColumnIndexes: [2],
+        });
+      } catch (excelError) {
+        console.error('[ResponseExportExcel] applicant download failed', excelError);
+      }
+    });
+  };
+
+  const buildSlotExportRows = (exportRevealedPiiByResponseId = {}) => {
     const exportSource = allResponses.length > 0 ? allResponses : responses;
     const slotExport = exportSource.filter((response) => {
       const slotSels =
@@ -1654,23 +1748,34 @@ function SurveyResponsesAdminPage() {
       );
     });
 
-    const rows = [
-      ['제출일', '이름', '연락처', '슬롯', '처리 상태', '비고'],
-      ...slotExport.map((response) => {
-        const summary = extractApplicationResponseSummary(survey.questions, response, {
-          revealedPii: revealedPiiByResponseId[response.id],
-        });
-        const [name, phone] = resolveCsvNameAndPhone(summary);
-        return [
-          formatFirestoreDate(response.submittedAt),
-          name,
-          phone,
-          selectedSlotFilter.title,
-          getResponseStatusMeta(response.status).label,
-          response.adminNote ?? '',
-        ];
-      }),
-    ];
+    return {
+      slotExport,
+      rows: [
+        ['제출일', '이름', '연락처', '슬롯', '처리 상태', '비고'],
+        ...slotExport.map((response) => {
+          const summary = extractApplicationResponseSummary(survey.questions, response, {
+            revealedPii: exportRevealedPiiByResponseId[response.id] ?? revealedPiiByResponseId[response.id],
+          });
+          const [name, phone] = resolveCsvNameAndPhone(summary);
+          return [
+            formatFirestoreDate(response.submittedAt),
+            name,
+            phone,
+            selectedSlotFilter.title,
+            getResponseStatusMeta(response.status).label,
+            response.adminNote ?? '',
+          ];
+        }),
+      ],
+    };
+  };
+
+  const handleSlotCsvDownload = () => {
+    if (!survey || !selectedSlotFilter) {
+      return;
+    }
+
+    const { slotExport, rows } = buildSlotExportRows();
 
     withPrivacyCheck(() => {
       downloadCsv(`${survey.title}-${selectedSlotFilter.title}-명단.csv`, rows);
@@ -1684,6 +1789,31 @@ function SurveyResponsesAdminPage() {
           totalCount: slotExport.length,
         },
       });
+    });
+  };
+
+  const handleSlotExcelDownload = () => {
+    if (!survey || !selectedSlotFilter) {
+      return;
+    }
+
+    withPrivacyCheck(async () => {
+      try {
+        const exportSource = allResponses.length > 0 ? allResponses : responses;
+        const revealedPiiByResponseIdForExcel = await loadOriginalPiiForExcel(exportSource);
+        const { rows } = buildSlotExportRows(revealedPiiByResponseIdForExcel);
+        const [headerRow, ...dataRows] = rows;
+        const { downloadResponseExportExcel } = await import('../utils/responseExportExcel');
+        await downloadResponseExportExcel({
+          filename: `${survey.title}-${selectedSlotFilter.title}-명단.xlsx`,
+          sheetName: '슬롯 명단',
+          headerRow,
+          dataRows,
+          phoneColumnIndexes: [2],
+        });
+      } catch (excelError) {
+        console.error('[ResponseExportExcel] slot download failed', excelError);
+      }
     });
   };
 
@@ -2202,6 +2332,9 @@ function SurveyResponsesAdminPage() {
               <button className="secondary-button" onClick={handleRawCsvDownload} type="button">
                 CSV 다운로드
               </button>
+              <button className="secondary-button" onClick={handleRawExcelDownload} type="button">
+                Excel 다운로드
+              </button>
               <button
                 className="secondary-button"
                 disabled={statisticsExcelLoading}
@@ -2213,14 +2346,24 @@ function SurveyResponsesAdminPage() {
             </>
           )}
           {isApplicationForm && canDownloadForCurrentAccess && (
-            <button className="secondary-button" onClick={handleApplicantCsvDownload} type="button">
-              명단 CSV
-            </button>
+            <>
+              <button className="secondary-button" onClick={handleApplicantCsvDownload} type="button">
+                명단 CSV
+              </button>
+              <button className="secondary-button" onClick={handleApplicantExcelDownload} type="button">
+                명단 Excel
+              </button>
+            </>
           )}
           {selectedSlotFilter && canDownloadForCurrentAccess && (
-            <button className="secondary-button" onClick={handleSlotCsvDownload} type="button">
-              슬롯 CSV
-            </button>
+            <>
+              <button className="secondary-button" onClick={handleSlotCsvDownload} type="button">
+                슬롯 CSV
+              </button>
+              <button className="secondary-button" onClick={handleSlotExcelDownload} type="button">
+                슬롯 Excel
+              </button>
+            </>
           )}
         </div>
         {statisticsExcelMessage && (
@@ -2728,9 +2871,14 @@ function SurveyResponsesAdminPage() {
             </div>
             <div className="card-actions">
               {canDownloadForCurrentAccess && (
-                <button className="secondary-button" onClick={handleSlotCsvDownload} type="button">
-                  슬롯 CSV
-                </button>
+                <>
+                  <button className="secondary-button" onClick={handleSlotCsvDownload} type="button">
+                    슬롯 CSV
+                  </button>
+                  <button className="secondary-button" onClick={handleSlotExcelDownload} type="button">
+                    슬롯 Excel
+                  </button>
+                </>
               )}
               <button
                 className="secondary-button"

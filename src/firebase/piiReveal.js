@@ -8,7 +8,7 @@ import { logger } from '../utils/logger';
  * - 반환값은 호출자가 화면에 표시하는 용도로만 쓰고, 어디에도 영구 저장하지 않는다(호출부 책임).
  *
  * @param {string} responseId
- * @returns {Promise<{ name: string, phone: string, birthDate: string, piiProtected: boolean }>}
+ * @returns {Promise<{ name: string, phone: string, birthDate: string, answers: Record<string, unknown>, piiProtected: boolean }>}
  */
 export async function revealResponsePii(responseId) {
   if (!responseId) {
@@ -21,7 +21,7 @@ export async function revealResponsePii(responseId) {
   try {
     const reveal = httpsCallable(functionsClient, 'revealResponsePii');
     const result = await reveal({ responseId });
-    return result?.data ?? { name: '', phone: '', birthDate: '', piiProtected: false };
+    return result?.data ?? { name: '', phone: '', birthDate: '', answers: {}, piiProtected: false };
   } catch (error) {
     logger.error('[piiReveal] revealResponsePii failed', { code: error?.code ?? 'unknown', responseId });
     throw error;
