@@ -413,6 +413,24 @@ service cloud.firestore {
         );
     }
 
+    // 결과보고서 화면은 저장본이 아직 없는 기본 보고서도 get()하여 null로
+    // 처리한다. 존재하지 않는 문서에는 resource.data를 사용할 수 없으므로,
+    // 이 경우에만 reportId와 같은 설문의 기존 읽기 권한을 재사용한다.
+    function canReadMissingDefaultReport(reportId) {
+      let email = userEmail();
+      let hasDoc = isSignedIn() && hasUserDoc();
+      let userData = hasDoc ? userDoc().data : {};
+      let role = resolvedRole(hasDoc, userData, email);
+      let status = resolvedStatus(hasDoc, userData, email, role);
+
+      return status == 'active' &&
+        (
+          role in ['super_admin', 'admin'] ||
+          canReadSurveyByIdWithAccess(reportId, role, status) ||
+          isActiveSurveyViewerById(reportId)
+        );
+    }
+
     function validReportCreate() {
       return canManageReportForSurvey(request.resource.data.surveyId) &&
         request.resource.data.keys().hasOnly([
@@ -997,7 +1015,13 @@ service cloud.firestore {
     }
 
     match /survey_reports/{reportId} {
-      allow get: if canReadManagedReport(reportId, resource.data);
+      allow get: if (
+        !exists(/databases/$(database)/documents/survey_reports/$(reportId)) &&
+        canReadMissingDefaultReport(reportId)
+      ) || (
+        exists(/databases/$(database)/documents/survey_reports/$(reportId)) &&
+        canReadManagedReport(reportId, resource.data)
+      );
       allow list: if canReadManagedReport(reportId, resource.data);
       allow create: if validReportCreate();
       allow update: if validReportUpdate();
