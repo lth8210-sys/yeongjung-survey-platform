@@ -436,6 +436,7 @@ export function createSurveyReportDocument({
     ...buildCover(reportMeta),
     ...buildToc(tocItems),
     ...buildOverview({ survey, reportMeta, sections, responseCount }),
+    bodyParagraph('설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다.'),
   ];
 
   if (sectionNumbers.characteristics) {
@@ -447,6 +448,15 @@ export function createSurveyReportDocument({
         displayedProgramRows,
       }),
     );
+  }
+  if (analytics.choiceRows?.length) {
+    children.push(subsectionHeading('문항별 객관식 분석'));
+    children.push(bodyParagraph('설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다. 비율은 문항별 유효응답자 기준이며 복수선택의 합계는 100%를 초과할 수 있습니다.'));
+    analytics.choiceRows.forEach((row) => {
+      children.push(subsectionHeading(`${row.question.title || row.question.id} (${row.question.type})`));
+      children.push(bodyParagraph(`전체 ${row.totalCount}명 · 유효 ${row.validCount}명 · 무응답 ${row.unanswered}명 · 미노출 ${row.notShown}명 · 구분 불가 ${row.unknown}명`));
+      if (row.options.length) children.push(dataTable(['선택지', '응답 수', '비율'], row.options.map((option) => [option.label, String(option.count), `${(option.percent * 100).toFixed(1)}%`]), [5200, 1500, CONTENT_WIDTH_DXA - 6700]));
+    });
   }
   if (sectionNumbers.satisfaction) {
     children.push(

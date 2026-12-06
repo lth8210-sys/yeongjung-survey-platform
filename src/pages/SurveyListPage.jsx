@@ -121,6 +121,8 @@ function SurveyListPage() {
   const [surveys, setSurveys] = useState([]);
   const [sharedSurveys, setSharedSurveys] = useState([]);
   const [activeListTab, setActiveListTab] = useState('all');
+  const [listSearch, setListSearch] = useState('');
+  const [listStatus, setListStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeSurveyId, setActiveSurveyId] = useState('');
@@ -377,11 +379,16 @@ function SurveyListPage() {
   const managedSurveys = supportsViewerTabs ? viewerSurveyLists.managed : surveys;
   const sharedSurveyIds = new Set(viewerSurveyLists.shared.map((survey) => survey.id));
   const allSurveys = supportsViewerTabs ? viewerSurveyLists.all : surveys;
-  const displayedSurveys = !supportsViewerTabs || activeListTab === 'all'
+  const tabSurveys = !supportsViewerTabs || activeListTab === 'all'
     ? allSurveys
     : activeListTab === 'managed'
       ? managedSurveys
       : viewerSurveyLists.shared;
+  const searchQuery = listSearch.trim().toLocaleLowerCase();
+  const displayedSurveys = tabSurveys.filter((survey) =>
+    (!listStatus || normalizeSurveyStatus(survey.status) === listStatus) &&
+    [survey.title, survey.description].some((value) => String(value ?? '').toLocaleLowerCase().includes(searchQuery)),
+  );
 
   return (
     <section className="stack-section">
@@ -400,7 +407,7 @@ function SurveyListPage() {
             <span>목록 보기</span>
             <select
               value={showDeleted ? 'withDeleted' : 'activeOnly'}
-              onChange={(event) => setShowDeleted(event.target.value === 'withDeleted')}
+              onChange={(event) => { const includeDeleted = event.target.value === 'withDeleted'; setShowDeleted(includeDeleted); if (!includeDeleted && listStatus === SURVEY_STATUSES.DELETED) setListStatus(''); }}
             >
               <option value="activeOnly">정상 설문만</option>
               <option value="withDeleted">삭제된 설문 포함</option>
@@ -411,17 +418,24 @@ function SurveyListPage() {
 
       {supportsViewerTabs && (
         <div className="card-actions" role="tablist" aria-label="설문 목록 구분">
-          <button className={activeListTab === 'all' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('all')} role="tab" type="button">전체</button>
-          <button className={activeListTab === 'managed' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('managed')} role="tab" type="button">내가 관리하는 설문</button>
-          <button className={activeListTab === 'shared' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('shared')} role="tab" type="button">같이 보는 설문</button>
+          <button aria-selected={activeListTab === 'all'} className={activeListTab === 'all' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('all')} role="tab" type="button">전체</button>
+          <button aria-selected={activeListTab === 'managed'} className={activeListTab === 'managed' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('managed')} role="tab" type="button">내가 관리하는 설문</button>
+          <button aria-selected={activeListTab === 'shared'} className={activeListTab === 'shared' ? 'primary-button' : 'secondary-button'} onClick={() => setActiveListTab('shared')} role="tab" type="button">같이 보는 설문</button>
         </div>
       )}
 
       {templateMessage && <div className="inline-note">{templateMessage}</div>}
 
+      <div className="panel survey-list-search">
+        <label className="field"><span>설문 찾기</span><input type="search" value={listSearch} onChange={(event) => setListSearch(event.target.value)} placeholder="설문 제목 또는 설명 검색" /></label>
+        <label className="field survey-list-status"><span>진행 상태</span><select value={listStatus} onChange={(event) => setListStatus(event.target.value)}><option value="">전체 상태</option><option value={SURVEY_STATUSES.DRAFT}>임시저장</option><option value={SURVEY_STATUSES.PUBLISHED}>게시중</option><option value={SURVEY_STATUSES.CLOSED}>마감</option>{showDeleted && <option value={SURVEY_STATUSES.DELETED}>삭제됨</option>}</select></label>
+        <span role="status">{searchQuery || listStatus ? `조건에 맞는 설문 ${displayedSurveys.length}건` : `현재 목록 ${tabSurveys.length}건`}</span>
+        {(searchQuery || listStatus) && <button className="secondary-button" type="button" onClick={() => { setListSearch(''); setListStatus(''); }}>검색·상태 초기화</button>}
+      </div>
+
       {displayedSurveys.length === 0 ? (
         <div className="empty-state">
-          {canAccessAdmin
+          {searchQuery || listStatus ? '조건에 맞는 설문이 없습니다. 검색어나 상태를 바꾸거나 초기화해 주세요.' : canAccessAdmin
             ? '내가 만든 설문이 없습니다.'
             : '현재 참여 가능한 설문이 없습니다.'}
         </div>

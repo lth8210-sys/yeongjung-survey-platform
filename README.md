@@ -52,6 +52,18 @@ Raw Excel/CSV 다운로드는 현재 문항뿐 아니라 기존 응답에만 남
 합치지 않고 별도 열로 표시됩니다. 통계·차트·결과보고서는 비교 가능성을 위해 계속 현재 설문 문항
 구조만 기준으로 집계합니다.
 
+활성 설문의 결과는 해당 설문 ID에 연결된 응답 기준입니다. ID가 없는 과거 응답은 제목만으로 소속을 증명할 수 없어 자동 집계하지 않습니다. 삭제된 설문의 과거 응답을 제목으로 찾는 경우에도 다른 설문 ID는 합치지 않고, ID 없는 후보는 확인이 필요하다고 표시합니다. 전체 응답 조회가 실패해도 권한이 있는 저장 보고서의 문장은 읽을 수 있지만, 최신 통계·저장·다운로드는 전체 조회가 성공할 때까지 제공하지 않습니다.
+
+전체 응답 조회가 진행 중이거나 실패한 경우 원본 CSV·Excel은 현재 목록에 불러온 응답만 담습니다. 버튼과 파일명에 `조회분` 및 건수를 표시하므로 전체 원본으로 사용하지 마세요. 전체 조회가 성공하면 기존 이름과 전체 응답을 사용합니다.
+
+### C-1·C-2 개선 상태 (2026-12-06)
+
+구현과 로컬 검증을 완료했고 2026-12-06 13:04 KST에 Hosting 운영 배포했습니다. 배포 소스는 `b69908c324cfd41843167f755019123242f7941c`, Hosting 버전은 `f121145c05c62aac`입니다. 사용자가 운영 환경에서 설문 생성·게시, 응답 제출·조회, 객관식 통계, 보고서, 다운로드와 화면 사용성을 정상 확인했습니다. 객관식 문항별 유효응답·무응답·미노출과 선택 비율을 화면·통계 Excel·보고서에서 같은 기준으로 표시하고, 전체 조회 실패 시 부분 결과를 전체 통계로 사용하지 않습니다. ID 없는 과거 응답은 자동 귀속하지 않으며 복수선택 비율의 합은 100%를 넘을 수 있습니다.
+
+대시보드의 조회 상태, 목록 검색·상태 필터, 제작 단계와 문항 이동, 게시 중 수정 경고, 주민 응답 오류 안내, 응답·신청 다운로드 구분, 통계·보고서의 탐색 및 모바일 가독성을 개선했습니다. 기존 제작자 승인과 설문 제작·게시·응답·보고서·다운로드 흐름을 유지하며 설문별 추가 승인, 신규 Functions 또는 데이터 구조 변경은 도입하지 않았습니다.
+
+공개 릴리스 스냅샷의 로컬 자동 테스트 283건과 Rules 테스트 86건, lint 및 production build가 통과했습니다. 앞선 독립 검수에서는 공개 대상에서 제외한 기존 사용자 테스트 변경을 포함해 Rules 87건이 통과했습니다. 합성 브라우저에서 creator 업무, 주민 제출, 신청 정원·슬롯 명단, 삭제 후 기존 정책의 관리자 복구를 확인했습니다. 실기기·스크린리더와 주민 수용성은 별도 사용자 확인 항목입니다. 일부 화면의 동등 조건 전후 증빙과 ID 없는 과거 응답의 실제 소속은 확인되지 않았습니다. 그래프·교차분석·사전후 비교는 후속 분석 범위입니다. 개발 환경의 간헐적 인증 대기 원인은 확정되지 않았습니다.
+
 활성 내부 직원은 화면 우측의 **의견 보내기**에서 오류·개선 제안·문의·기타 의견을 남기고 `/feedback`에서 처리 상태와 관리자 답변을 확인할 수 있습니다. 관리자는 `/admin/feedback`에서 접수 → 확인 시작 → 처리 내용 작성 → 완료 순서로 처리합니다. 의견과 답변에는 주민 개인정보나 설문 응답 원문을 입력하거나 자동 첨부하지 않습니다.
 
 `staff_directory`는 결과 공유 설정에서 직원 선택을 돕는 최소 projection(uid, 이름, 활성 여부)입니다. 기존 active 직원의 initial backfill은 완료됐으며, 이후 로그인과 관리자 사용자 변경에서 projection을 동기화합니다. users 원본 read 권한을 확대하거나 Viewer 권한의 정본으로 사용하지 않습니다.
@@ -97,7 +109,7 @@ Authentication > Settings > Authorized domains에는 아래 도메인을 등록�
 
 ## Firestore 보안 규칙
 
-프로젝트 루트의 [firestore.rules](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/firestore.rules)를 참고해 적용할 수 있습니다.
+프로젝트 루트의 [firestore.rules](./firestore.rules)를 참고해 적용할 수 있습니다.
 
 핵심 정책은 다음과 같습니다.
 
@@ -111,28 +123,24 @@ Authentication > Settings > Authorized domains에는 아래 도메인을 등록�
 
 ## Firebase CLI 배포
 
-로컬에서 `firestore.rules`를 배포할 수 있도록 [firebase.json](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/firebase.json) 과 [.firebaserc](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/.firebaserc) 를 추가했습니다.
+Firebase CLI 설정은 [firebase.json](./firebase.json)을 참고하고, 운영 대상 프로젝트를 명시적으로 확인합니다.
 
 ```bash
 npm install
 npm run firebase:login
 npm run firebase:use
-npm run firestore:deploy
 ```
 
 ## 배포 체크리스트
 
-`firestore.rules`가 변경된 경우 Hosting 배포만으로는 권한 정책이 반영되지 않습니다.
-권한·응답 제출 계약 변경은 Rules를 먼저 배포하고 기존 기능 smoke를 통과한 뒤 Hosting을
-배포하세요.
+Hosting만 변경하고 승인받은 경우 빌드 후 Hosting만 배포합니다. `firestore.rules`가 변경된 경우 Hosting 배포만으로는 권한 정책이 반영되지 않습니다. Rules 배포는 별도 승인과 검증이 필요하며, 권한·응답 제출 계약을 함께 바꾸는 경우 Rules를 먼저 배포하고 기존 기능 smoke를 통과한 뒤 Hosting을 배포합니다. 상세는 [배포 절차](./docs/RELEASE_PROCESS.md)를 따릅니다.
 
 ```bash
 npm run build
-firebase deploy --only firestore
-firebase deploy --only hosting
+firebase deploy --only hosting --project <project-id>
 ```
 
-배포 전에는 Firebase Console의 `Firestore Database > Rules` 화면과 로컬 `firestore.rules` 내용을 비교하고, 배포 후에는 관리자 계정과 일반 계정으로 권한 동작을 각각 테스트합니다. Functions·인덱스 등 변경하지 않은 서비스는 함께 배포하지 않습니다.
+Rules 변경이 승인된 경우에는 배포 전 Rules를 비교·검증하고 `firebase deploy --only firestore:rules --project <project-id>`로 해당 Rules만 배포합니다. 배포 후 승인된 안전한 테스트로 권한과 핵심 업무를 확인합니다. Functions·인덱스 등 변경하지 않은 서비스는 함께 배포하지 않습니다.
 
 ## 운영 문서
 
