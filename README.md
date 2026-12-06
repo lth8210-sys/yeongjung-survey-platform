@@ -58,7 +58,7 @@ Raw Excel/CSV 다운로드는 현재 문항뿐 아니라 기존 응답에만 남
 
 ### C-1·C-2 개선 상태 (2026-12-06)
 
-구현과 로컬 검증을 완료했으며 **운영 배포는 별도 승인 대기 중**입니다. 객관식 문항별 유효응답·무응답·미노출과 선택 비율을 화면·통계 Excel·보고서에서 같은 기준으로 표시하고, 전체 조회 실패 시 부분 결과를 전체 통계로 사용하지 않습니다. ID 없는 과거 응답은 자동 귀속하지 않으며 복수선택 비율의 합은 100%를 넘을 수 있습니다.
+구현과 로컬 검증을 완료했고 2026-12-06 13:04 KST에 Hosting 운영 배포했습니다. 배포 소스는 `b69908c324cfd41843167f755019123242f7941c`, Hosting 버전은 `f121145c05c62aac`입니다. 공개 첫 화면을 확인했으며 사용자 직접 운영 확인은 대기 중입니다. 객관식 문항별 유효응답·무응답·미노출과 선택 비율을 화면·통계 Excel·보고서에서 같은 기준으로 표시하고, 전체 조회 실패 시 부분 결과를 전체 통계로 사용하지 않습니다. ID 없는 과거 응답은 자동 귀속하지 않으며 복수선택 비율의 합은 100%를 넘을 수 있습니다.
 
 대시보드의 조회 상태, 목록 검색·상태 필터, 제작 단계와 문항 이동, 게시 중 수정 경고, 주민 응답 오류 안내, 응답·신청 다운로드 구분, 통계·보고서의 탐색 및 모바일 가독성을 개선했습니다. 기존 제작자 승인과 설문 제작·게시·응답·보고서·다운로드 흐름을 유지하며 설문별 추가 승인, 신규 Functions 또는 데이터 구조 변경은 도입하지 않았습니다.
 
@@ -109,7 +109,7 @@ Authentication > Settings > Authorized domains에는 아래 도메인을 등록�
 
 ## Firestore 보안 규칙
 
-프로젝트 루트의 [firestore.rules](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/firestore.rules)를 참고해 적용할 수 있습니다.
+프로젝트 루트의 [firestore.rules](./firestore.rules)를 참고해 적용할 수 있습니다.
 
 핵심 정책은 다음과 같습니다.
 
@@ -123,28 +123,24 @@ Authentication > Settings > Authorized domains에는 아래 도메인을 등록�
 
 ## Firebase CLI 배포
 
-로컬에서 `firestore.rules`를 배포할 수 있도록 [firebase.json](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/firebase.json) 과 [.firebaserc](/Users/itaehui/Library/CloudStorage/OneDrive-개인/영중종합사회복지관/yeongjung-survey-platform/.firebaserc) 를 추가했습니다.
+Firebase CLI 설정은 [firebase.json](./firebase.json)을 참고하고, 운영 대상 프로젝트를 명시적으로 확인합니다.
 
 ```bash
 npm install
 npm run firebase:login
 npm run firebase:use
-npm run firestore:deploy
 ```
 
 ## 배포 체크리스트
 
-`firestore.rules`가 변경된 경우 Hosting 배포만으로는 권한 정책이 반영되지 않습니다.
-권한·응답 제출 계약 변경은 Rules를 먼저 배포하고 기존 기능 smoke를 통과한 뒤 Hosting을
-배포하세요.
+Hosting만 변경하고 승인받은 경우 빌드 후 Hosting만 배포합니다. `firestore.rules`가 변경된 경우 Hosting 배포만으로는 권한 정책이 반영되지 않습니다. Rules 배포는 별도 승인과 검증이 필요하며, 권한·응답 제출 계약을 함께 바꾸는 경우 Rules를 먼저 배포하고 기존 기능 smoke를 통과한 뒤 Hosting을 배포합니다. 상세는 [배포 절차](./docs/RELEASE_PROCESS.md)를 따릅니다.
 
 ```bash
 npm run build
-firebase deploy --only firestore
-firebase deploy --only hosting
+firebase deploy --only hosting --project <project-id>
 ```
 
-배포 전에는 Firebase Console의 `Firestore Database > Rules` 화면과 로컬 `firestore.rules` 내용을 비교하고, 배포 후에는 관리자 계정과 일반 계정으로 권한 동작을 각각 테스트합니다. Functions·인덱스 등 변경하지 않은 서비스는 함께 배포하지 않습니다.
+Rules 변경이 승인된 경우에는 배포 전 Rules를 비교·검증하고 `firebase deploy --only firestore:rules --project <project-id>`로 해당 Rules만 배포합니다. 배포 후 승인된 안전한 테스트로 권한과 핵심 업무를 확인합니다. Functions·인덱스 등 변경하지 않은 서비스는 함께 배포하지 않습니다.
 
 ## 운영 문서
 
