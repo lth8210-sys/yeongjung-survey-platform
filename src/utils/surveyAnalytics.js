@@ -5,6 +5,15 @@ import {
   QUESTION_TYPES,
 } from '../firebase/surveys';
 
+export function getChoiceTypeLabel(type) {
+  return ({
+    [QUESTION_TYPES.SINGLE_CHOICE]: '객관식',
+    [QUESTION_TYPES.MULTIPLE_CHOICE]: '복수선택',
+    [QUESTION_TYPES.DROPDOWN]: '드롭다운',
+    [QUESTION_TYPES.APPLICATION_SLOT_CHOICE]: '신청 슬롯형',
+  })[type] ?? type;
+}
+
 export const PROGRAM_NAME_ALIAS_MAP = new Map(
   [
     ['요가교실', '요가'],
@@ -628,8 +637,41 @@ export function generateRuleBasedImprovementPlan(analytics) {
   return items.map((item, index) => `${index + 1}. ${item}`).join('\n');
 }
 
+export function completeResponsesForAnalytics(status, allResponses) {
+  return status === 'ready' && Array.isArray(allResponses) ? allResponses : [];
+}
+
+export function buildChoiceAnalytics(questions = [], responses = []) {
+  const types = new Set([QUESTION_TYPES.SINGLE_CHOICE, QUESTION_TYPES.MULTIPLE_CHOICE, QUESTION_TYPES.DROPDOWN, QUESTION_TYPES.APPLICATION_SLOT_CHOICE]);
+  return questions.filter((q) => types.has(q.type)).map((question) => {
+    const counts = new Map();
+    let validCount = 0;
+    let notShown = 0;
+    let unanswered = 0;
+    let unknown = 0;
+    responses.forEach((response) => {
+      const item = (Array.isArray(response.answers) ? response.answers : []).find((a) => a.questionId === question.id);
+      const values = (Array.isArray(item?.answer) ? item.answer : [item?.answer]).map((v) => String(v ?? '').trim()).filter(Boolean);
+      if (values.length) {
+        validCount += 1;
+        new Set(values).forEach((v) => counts.set(v, (counts.get(v) ?? 0) + 1));
+      } else if (Array.isArray(response.skippedQuestionIds) && response.skippedQuestionIds.includes(question.id)) {
+        notShown += 1;
+      } else if (Array.isArray(response.visibleQuestionIds) && response.visibleQuestionIds.includes(question.id)) {
+        unanswered += 1;
+      } else {
+        unknown += 1;
+      }
+    });
+    const configured = (question.options ?? []).map((o) => String(o?.label ?? o?.value ?? o ?? '').trim()).filter(Boolean);
+    const options = [...new Set([...configured, ...counts.keys()])].map((label) => ({ label, count: counts.get(label) ?? 0, percent: validCount ? (counts.get(label) ?? 0) / validCount : 0 }));
+    return { question, totalCount: responses.length, validCount, notShown, unanswered, unknown, options };
+  });
+}
+
 function getNumericScore(answer, question) {
   if (isScaleQuestionType(question?.type)) {
+    if (answer == null || (typeof answer === 'string' && !answer.trim())) return null;
     const numericValue = Number(answer);
     return Number.isFinite(numericValue) ? numericValue : null;
   }
@@ -797,6 +839,7 @@ export function buildSurveyAnalytics(survey, responses) {
   const usagePeriodQuestion = getQuestionByTitle('이용기간');
 
   return {
+    choiceRows: buildChoiceAnalytics(questions, responses),
     scoredRows,
     totalAverage,
     topRows: [...scoredRows].sort((a, b) => b.average - a.average).slice(0, 3),

@@ -2439,7 +2439,7 @@ export async function fetchResponseCountBySurveyId(surveyId) {
     logFirestoreReadDenied(`responses?surveyId==${surveyId}`, error);
 
     if (isPermissionDeniedError(error)) {
-      return 0;
+      return null;
     }
 
     throw error;
@@ -3560,7 +3560,8 @@ export async function fetchResponsesForSurvey(survey, userAccess = {}, options =
     const source = options.source ?? 'surveyId';
 
     if (source === 'surveyTitle') {
-      return fetchResponsesBySurveyTitle(survey.title ?? '', options);
+      const page = await fetchResponsesBySurveyTitle(survey.title ?? '', options);
+      return { ...page, responses: resolveLegacyResponseCandidates(survey.id, page.responses) };
     }
 
     const directPage = await fetchResponsesBySurveyId(survey.id, options);
@@ -3573,11 +3574,12 @@ export async function fetchResponsesForSurvey(survey, userAccess = {}, options =
       return directPage;
     }
 
-    return fetchResponsesBySurveyTitle(survey.title ?? '', {
+    const page = await fetchResponsesBySurveyTitle(survey.title ?? '', {
       ...options,
       lastDoc: null,
       source: 'surveyTitle',
     });
+    return { ...page, responses: resolveLegacyResponseCandidates(survey.id, page.responses) };
   }
 
   if ([USER_ROLES.CREATOR, USER_ROLES.VIEWER].includes(userAccess.role)) {
@@ -3622,7 +3624,7 @@ export async function fetchResponsesForSurvey(survey, userAccess = {}, options =
     return directResponses;
   }
 
-  return fetchResponsesBySurveyTitle(survey.title ?? '');
+  return resolveLegacyResponseCandidates(survey.id, await fetchResponsesBySurveyTitle(survey.title ?? ''));
 }
 
 export async function fetchResponseCountForSurvey(survey) {
@@ -3636,13 +3638,42 @@ export async function fetchAllResponsesForSurveyExport(survey) {
     return [];
   }
 
-  const direct = await fetchResponsesBySurveyId(survey.id);
+  // orderBy는 submittedAt이 없는 과거 문서를 제외하므로 전체 조회는 ID만으로 읽는다.
+  const directSnapshot = await getDocs(query(responsesCollection, where('surveyId', '==', survey.id)));
+  const direct = filterDeletedResponses(directSnapshot.docs.map(mapResponseDoc)).sort((a, b) => {
+    const first = a.submittedAt instanceof Timestamp ? a.submittedAt.toMillis() : 0;
+    const second = b.submittedAt instanceof Timestamp ? b.submittedAt.toMillis() : 0;
+    return second - first;
+  });
 
-  if (direct.length > 0) {
+  // 활성 설문의 목록 조회와 동일하게 설문 ID에 연결된 응답을 정본으로 사용한다.
+  // ID 없는 과거 자료는 제목만으로 소속을 증명할 수 없어 합치지 않는다.
+  if (direct.length > 0 || !isDeletedSurvey(survey)) {
     return direct;
   }
 
-  return fetchResponsesBySurveyTitle(survey.title ?? '');
+  let candidates;
+  try {
+    const title = String(survey.title ?? '').trim();
+    const snapshot = title ? await getDocs(query(responsesCollection, where('surveyTitle', '==', title))) : null;
+    candidates = snapshot ? filterDeletedResponses(snapshot.docs.map(mapResponseDoc)) : [];
+  } catch (error) {
+    if (!isPermissionDeniedError(error)) throw error;
+    const legacyError = new Error('설문 ID로 조회된 응답은 없지만 과거 응답의 소속을 확인할 권한이 없습니다. 관리자에게 확인해주세요.');
+    legacyError.code = 'legacy-responses-unverifiable';
+    throw legacyError;
+  }
+  return resolveLegacyResponseCandidates(survey.id, candidates);
+}
+
+// 제목만으로는 동일 이름의 설문이나 복제본을 식별할 수 없다.
+export function resolveLegacyResponseCandidates(surveyId, candidates = []) {
+  if (candidates.some((response) => !String(response?.surveyId ?? '').trim())) {
+    const error = new Error('설문 ID가 없는 과거 응답의 소속을 확인할 수 없습니다. 관리자에게 확인해주세요.');
+    error.code = 'ambiguous-legacy-responses';
+    throw error;
+  }
+  return candidates.filter((response) => response.surveyId === surveyId);
 }
 
 export async function hydrateSurveyResponseCounts(surveys = []) {

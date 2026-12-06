@@ -10,6 +10,8 @@ import QuestionBlockPicker from '../components/QuestionBlockPicker';
 import QuestionEditor from '../components/QuestionEditor';
 import SectionEditor from '../components/SectionEditor';
 import SurveyPreviewContent from '../components/SurveyPreviewContent';
+import ConfirmModal from '../components/ConfirmModal';
+import { publishedSurveyRiskSnapshot, shouldConfirmPublishedEdit } from '../utils/publishedSurveyRisk';
 import { useAuth } from '../contexts/AuthContext';
 import { FORM_TEMPLATES } from '../data/formTemplates';
 import {
@@ -405,6 +407,9 @@ function SurveyBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [existingResponseCount, setExistingResponseCount] = useState(0);
+  const [publishedAtLoad, setPublishedAtLoad] = useState(false);
+  const [showPublishedSaveConfirm, setShowPublishedSaveConfirm] = useState(false);
+  const publishedStructureRef = useRef('');
   const [optionQuotaCounts, setOptionQuotaCounts] = useState({});
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [templateMetadata, setTemplateMetadata] = useState({});
@@ -614,6 +619,7 @@ function SurveyBuilderPage() {
               ],
         );
         setStatus(normalizeSurveyStatus(survey.status));
+        setPublishedAtLoad(normalizeSurveyStatus(survey.status) === SURVEY_STATUSES.PUBLISHED);
         const normalizedConfiguration = normalizeSurveyConfiguration(survey);
         setFormType(normalizedConfiguration.formType);
         setBranchingEnabled(normalizedConfiguration.branchingEnabled);
@@ -648,6 +654,7 @@ function SurveyBuilderPage() {
           defaultFormType: survey.defaultFormType ?? '',
         });
         setExistingResponseCount(responseCount);
+        publishedStructureRef.current = publishedSurveyRiskSnapshot({ questions: normalizedQuestions, sections: normalizedSections, quotaEnabled: normalizedConfiguration.quotaEnabled, maxResponses: normalizedConfiguration.maxResponses ? String(normalizedConfiguration.maxResponses) : '', quotaConfig: normalizeAgeQuotaConfig(survey.quotaConfig) });
         setOptionQuotaCounts(survey.optionQuotaCounts ?? {});
       } catch (error) {
         setFetchError(error.message || '설문 정보를 불러오지 못했습니다.');
@@ -1361,7 +1368,7 @@ function SurveyBuilderPage() {
     });
   };
 
-  const handleSubmit = async (event) => {
+  const handleSubmit = async (event, confirmed = false) => {
     event.preventDefault();
     const disabledReason = getSaveDisabledReason();
 
@@ -1377,6 +1384,12 @@ function SurveyBuilderPage() {
 
     if (!canCreateSurvey) {
       setMessage('설문을 생성하거나 수정할 권한이 없습니다.');
+      return;
+    }
+
+    const currentStructure = publishedSurveyRiskSnapshot({ questions, sections, quotaEnabled, maxResponses, quotaConfig: normalizeAgeQuotaConfig(quotaConfig) });
+    if (!confirmed && shouldConfirmPublishedEdit({ isEditMode, publishedAtLoad, responseCount: existingResponseCount, previous: publishedStructureRef.current, current: currentStructure })) {
+      setShowPublishedSaveConfirm(true);
       return;
     }
 
@@ -1494,6 +1507,8 @@ function SurveyBuilderPage() {
             role,
           },
         });
+        publishedStructureRef.current = currentStructure;
+        setPublishedAtLoad(status === SURVEY_STATUSES.PUBLISHED);
         const savedMessageSuffix = quotaMismatchWarning ? ` ${quotaMismatchWarning}` : '';
         if (validQuestions.length >= 500) {
           setMessage(`저장되었습니다.${savedMessageSuffix} 문항이 ${validQuestions.length}개입니다. 응답 모드를 '페이지형'으로 설정하는 것을 권장합니다.`);
@@ -1873,6 +1888,21 @@ function SurveyBuilderPage() {
         </div>
       </div>
 
+      <nav className="builder-workflow" aria-label="설문 제작 단계">
+        <a className="builder-workflow-step" href="#builder-basic">
+          <span className="builder-workflow-number">1</span><span><strong>기본 정보</strong><small>제목과 설명</small></span>
+        </a>
+        <a className="builder-workflow-step" href="#builder-questions">
+          <span className="builder-workflow-number">2</span><span><strong>질문 구성</strong><small>현재 {questions.length}개</small></span>
+        </a>
+        <button className="builder-workflow-step" onClick={handleOpenSettingsPanel} type="button">
+          <span className="builder-workflow-number">3</span><span><strong>운영 설정</strong><small>일정·정원 등</small></span>
+        </button>
+        <button className="builder-workflow-step" onClick={handlePreview} type="button">
+          <span className="builder-workflow-number">4</span><span><strong>검토하기</strong><small>미리보기</small></span>
+        </button>
+      </nav>
+
       {isEditMode && existingResponseCount > 0 && (
         <div className="inline-note">
           이미 {existingResponseCount}건의 응답이 있는 설문입니다. 문항 수정 시 기존 응답 분석에
@@ -2053,7 +2083,8 @@ function SurveyBuilderPage() {
       )}
 
       <form className="builder-form" onSubmit={handleSubmit}>
-        <div className="panel">
+        {isEditMode && publishedAtLoad && <div className="inline-note" role="status">게시 중인 설문입니다. 저장한 변경은 공개 설문에 즉시 반영됩니다. {existingResponseCount === null ? '기존 응답 수를 확인할 수 없습니다.' : existingResponseCount > 0 ? `기존 응답 ${existingResponseCount}건이 있습니다.` : ''}</div>}
+        <div className="panel builder-basic-panel" id="builder-basic" tabIndex={-1}>
           <div className="builder-header-row">
             <div>
               <h2>1. 폼 기본 정보</h2>
@@ -2115,7 +2146,7 @@ function SurveyBuilderPage() {
           )}
         </div>
 
-        <div className="panel builder-focus-panel" ref={questionSectionRef}>
+        <div className="panel builder-focus-panel" id="builder-questions" ref={questionSectionRef} tabIndex={-1}>
           <div className="builder-header-row">
             <div>
               <h2>2. 질문 작성</h2>
@@ -2123,7 +2154,22 @@ function SurveyBuilderPage() {
                 페이지를 나누면 응답자 화면에서도 단계별로 표시됩니다. 페이지를 나누지 않으면 모든 질문이 한 화면에 표시됩니다.
               </p>
             </div>
+            <button className="secondary-button" onClick={addQuestion} type="button">+ 질문 추가</button>
           </div>
+
+          {questions.length > 1 && (
+            <label className="field builder-question-jump">
+              <span>질문으로 바로 이동</span>
+              <select value="" onChange={(event) => {
+                const target = document.getElementById(`builder-question-${event.target.value}`);
+                target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                target?.focus({ preventScroll: true });
+              }}>
+                <option value="">이동할 질문 선택</option>
+                {questions.map((question, index) => <option key={question.id || index} value={index}>{questionDisplayMap[question.id]?.shortLabel || index + 1}. {question.title || '제목 없는 질문'}</option>)}
+              </select>
+            </label>
+          )}
 
         <div className="question-list">
           {sections.map((section, sectionIndex) => {
@@ -2153,7 +2199,7 @@ function SurveyBuilderPage() {
                 )}
 
                 {sectionQuestions.map(({ question, questionIndex }, localQuestionIndex) => (
-                  <div className="builder-question-stack" key={`question-${question.id || questionIndex}`}>
+                  <div className="builder-question-stack" id={`builder-question-${questionIndex}`} tabIndex={-1} key={`question-${question.id || questionIndex}`}>
                     <QuestionEditor
                       question={question}
                       index={questionIndex}
@@ -2507,6 +2553,7 @@ function SurveyBuilderPage() {
       )}
 
       <div className="builder-footer builder-save-bar">
+          <p className="builder-save-guidance">변경 내용은 저장 버튼을 눌러 반영하세요.</p>
           <div className="card-actions">
             <button className="secondary-button" onClick={handlePreview} type="button">
               미리보기
@@ -2520,6 +2567,7 @@ function SurveyBuilderPage() {
           </div>
         </div>
       </form>
+      <ConfirmModal isOpen={showPublishedSaveConfirm} title="게시 중인 설문 변경" message="문항 삭제·선택지·분기·정원 변경은 진행 중인 응답과 기존 통계에 영향을 줄 수 있으며 저장 즉시 공개됩니다. 변경 내용을 확인하고 저장하시겠습니까?" confirmLabel="확인 후 저장" onCancel={() => setShowPublishedSaveConfirm(false)} onConfirm={() => { setShowPublishedSaveConfirm(false); handleSubmit({ preventDefault() {} }, true); }} />
 
       {showPreviewModal && (
         <div

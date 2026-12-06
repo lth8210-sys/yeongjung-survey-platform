@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { hasOwnActiveViewerGrant } from '../firebase/viewerGrants';
+import { loadReportSources } from '../utils/reportSources';
 import {
   createAuditLog,
   fetchAllResponsesForSurveyExport,
@@ -11,6 +12,7 @@ import {
 } from '../firebase/surveys';
 import {
   buildSurveyAnalytics,
+  getChoiceTypeLabel,
   formatAverage,
   generateFreeTextAnalysisSummary,
   generateRuleBasedImprovementPlan,
@@ -361,6 +363,8 @@ export default function SurveyReportPage() {
   const [loading, setLoading] = useState(true);
   const [loadingMsg, setLoadingMsg] = useState('설문 데이터를 불러오는 중...');
   const [error, setError] = useState('');
+  const [responseLoadFailed, setResponseLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const reportOpenedLoggedRef = useRef(false);
   const autoPrintHandledRef = useRef(false);
   const reportNavigation = useMemo(() => {
@@ -376,6 +380,9 @@ export default function SurveyReportPage() {
 
   useEffect(() => {
     async function load() {
+      setLoading(true);
+      setError('');
+      setResponseLoadFailed(false);
       try {
         const surveyData = await fetchSurveyById(surveyId);
         if (!surveyData) {
@@ -384,17 +391,23 @@ export default function SurveyReportPage() {
         }
         setViewerMode(!canEditSurvey(surveyData) && await hasOwnActiveViewerGrant(surveyId, user?.uid));
         setLoadingMsg('응답 데이터를 불러오는 중...');
-        const [allResponses, reportData] = await Promise.all([
-          fetchAllResponsesForSurveyExport(surveyData),
-          fetchSurveyReport(surveyId, reportNavigation.reportId),
-        ]);
+        const sources = await loadReportSources(
+          () => fetchAllResponsesForSurveyExport(surveyData),
+          () => fetchSurveyReport(surveyId, reportNavigation.reportId),
+        );
+        const reportData = sources.report;
         if (reportNavigation.reportId !== surveyId && !reportData) {
           setError('저장된 보고서를 찾을 수 없거나 삭제된 보고서입니다.');
           return;
         }
         setSurvey(surveyData);
-        setResponses(allResponses);
         setSavedReport(reportData);
+        if (sources.responseError) {
+          setResponseLoadFailed(true);
+        } else {
+          setResponseLoadFailed(false);
+          setResponses(sources.responses);
+        }
       } catch (e) {
         setError('데이터를 불러오는 중 오류가 발생했습니다.');
         console.error(e);
@@ -403,7 +416,7 @@ export default function SurveyReportPage() {
       }
     }
     load();
-  }, [canEditSurvey, reportNavigation.reportId, surveyId, user?.uid]);
+  }, [canEditSurvey, reportNavigation.reportId, surveyId, user?.uid, loadAttempt]);
 
   // buildSurveyAnalytics()는 응답/문항 데이터 형태에 따라 예외를 던질 수 있다.
   // 이 값을 그냥 useMemo에서 던지게 두면 React 렌더 도중 예외가 발생해 페이지
@@ -412,7 +425,7 @@ export default function SurveyReportPage() {
   // 근본 원인 중 하나였다. 여기서 잡아 기존 `error` 상태와 같은 방식으로
   // 사용자에게 원인 파악 가능한 메시지를 보여준다.
   const analyticsResult = useMemo(() => {
-    if (!survey) {
+    if (!survey || responseLoadFailed) {
       return { data: null, error: null };
     }
 
@@ -422,7 +435,7 @@ export default function SurveyReportPage() {
       console.error('[SurveyReportPage] buildSurveyAnalytics 실패', analyticsError);
       return { data: null, error: analyticsError };
     }
-  }, [survey, responses]);
+  }, [survey, responses, responseLoadFailed]);
   const analytics = analyticsResult.data;
 
   const dateRange = useMemo(() => getDateRange(responses), [responses]);
@@ -776,6 +789,7 @@ export default function SurveyReportPage() {
   useEffect(() => {
     if (
       !reportNavigation.print ||
+      responseLoadFailed ||
       loading ||
       error ||
       !survey ||
@@ -803,6 +817,7 @@ export default function SurveyReportPage() {
     loading,
     reportMeta,
     reportNavigation.print,
+    responseLoadFailed,
     reportNavigation.reportId,
     reportSections,
     savedReport?.id,
@@ -818,10 +833,31 @@ export default function SurveyReportPage() {
     );
   }
 
+  if (responseLoadFailed && savedReport && survey) {
+    const labels = {
+      overviewText: '조사 개요', respondentProfileText: '응답자 특성',
+      satisfactionAnalysisText: '만족도 분석', openEndedSummaryText: '자유의견',
+      finalSummaryText: '종합 요약', improvementPlanText: '향후 개선방향',
+    };
+    return (
+      <div className="report-wrapper">
+        <div className="report-controls"><button className="secondary-button" onClick={handleBackToAdmin} type="button">관리자 화면으로 돌아가기</button></div>
+        <div className="report-body">
+          <p role="alert">전체 응답 조회에 실패했습니다. 저장된 보고서 원문만 표시하며 현재 통계가 아닙니다. 저장·인쇄·다운로드는 전체 조회 성공 후 이용할 수 있습니다.</p>
+          <button className="secondary-button" onClick={() => setLoadAttempt((attempt) => attempt + 1)} type="button">다시 조회</button>
+          <h1>{savedReport.title || '결과보고서'}</h1>
+          <p>{savedReport.period || '-'} · {savedReport.department || '-'} · {savedReport.author || '-'}</p>
+          {Object.entries(savedReport.sections ?? {}).map(([key, value]) => value ? <section className="report-section" key={key}><h2>{labels[key] || key}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{String(value)}</p></section> : null)}
+        </div>
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="report-loading-screen">
         <p>{error}</p>
+        <button className="secondary-button" onClick={() => setLoadAttempt((attempt) => attempt + 1)} type="button">다시 조회</button>
         <button
           className="secondary-button"
           onClick={() => navigate(`/admin/surveys/${surveyId}/responses`)}
@@ -889,6 +925,12 @@ export default function SurveyReportPage() {
     <>
       <style>{PRINT_STYLES}</style>
       <div className="report-wrapper">
+        <nav className="report-quick-links report-footer" aria-label="보고서 바로가기">
+          <a href="#report-toc">목차</a>
+          {analytics.choiceRows.length > 0 && <a href="#report-choice-analysis">객관식 분석</a>}
+          {hasFreeText && <a href={`#report-section-${freeTextSectionNumber}`}>자유의견</a>}
+          <a href={`#report-section-${finalSectionNumber}`}>종합 요약</a>
+        </nav>
         <div className="report-controls">
           {editing ? (
             <>
@@ -931,7 +973,7 @@ export default function SurveyReportPage() {
               </button>
             </>
           )}
-          <span className="report-controls-hint">
+          <span className="report-controls-hint" role="status" aria-live="polite">
             {statusMessage ||
               (editing && !dirty
                 ? '수정된 내용이 있을 때 저장할 수 있습니다.'
@@ -987,21 +1029,21 @@ export default function SurveyReportPage() {
             </div>
           </div>
 
-          <section className="report-toc" aria-label="목차">
+          <section className="report-toc" id="report-toc" aria-label="목차">
             <h2 className="report-toc-title">목차</h2>
             <ol className="report-toc-list">
               {tocItems.map((item) => (
                 <li className="report-toc-item" key={item.number}>
                   <div className="report-toc-row">
                     <span className="report-toc-number">{item.number}</span>
-                    <span className="report-toc-label">{item.title}</span>
+                    <a className="report-toc-label" href={`#report-section-${item.number}`}>{item.title}</a>
                   </div>
                   {item.children && (
                     <ol className="report-toc-sublist">
                       {item.children.map((child) => (
                         <li className="report-toc-row report-toc-subrow" key={child.number}>
                           <span className="report-toc-number">{child.number}</span>
-                          <span className="report-toc-label">{child.title}</span>
+                          <a className="report-toc-label" href={`#report-section-${child.number}`}>{child.title}</a>
                         </li>
                       ))}
                     </ol>
@@ -1012,8 +1054,9 @@ export default function SurveyReportPage() {
           </section>
 
           {/* 1. 조사 개요 */}
-          <section className="report-section">
+          <section className="report-section" id="report-section-1">
             <h2 className="report-section-title">1. 조사 개요</h2>
+            <p>설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다.</p>
             <table className="report-table report-overview-table">
               <tbody>
                 <tr>
@@ -1070,7 +1113,7 @@ export default function SurveyReportPage() {
 
           {/* 2. 응답자 특성 */}
           {hasCharacteristics && (
-            <section className="report-section">
+            <section className="report-section" id={`report-section-${characteristicsSectionNumber}`}>
               <h2 className="report-section-title">{characteristicsSectionNumber}. 응답자 특성</h2>
               <ReportEditableText
                 editing={editing}
@@ -1098,9 +1141,10 @@ export default function SurveyReportPage() {
             </section>
           )}
 
+          {analytics.choiceRows.length > 0 && <section className="report-section" id="report-choice-analysis"><h2 className="report-section-title">문항별 객관식 분석</h2><p>설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다. 비율은 문항별 유효응답자 기준이며 복수선택은 합계가 100%를 초과할 수 있습니다.</p>{analytics.choiceRows.map((row) => <div key={row.question.id}><h3>{row.question.title} ({getChoiceTypeLabel(row.question.type)})</h3><p>전체 {row.totalCount}명 · 유효 {row.validCount}명 · 무응답 {row.unanswered}명 · 미노출 {row.notShown}명 · 구분 불가 {row.unknown}명</p><table className="response-table"><thead><tr><th>선택지</th><th>응답 수</th><th>비율</th></tr></thead><tbody>{row.options.map((option) => <tr key={option.label}><td>{option.label}</td><td>{option.count}</td><td>{(option.percent * 100).toFixed(1)}%</td></tr>)}</tbody></table></div>)}</section>}
           {/* 3. 만족도 분석 */}
           {hasSatisfaction && (
-            <section className="report-section">
+            <section className="report-section" id={`report-section-${satisfactionSectionNumber}`}>
               <h2 className="report-section-title">{satisfactionSectionNumber}. 만족도 분석</h2>
               <p className="report-section-lead">
                 전체 평균 만족도:{' '}
@@ -1195,7 +1239,7 @@ export default function SurveyReportPage() {
 
           {/* 4. 자유의견 */}
           {hasFreeText && (
-            <section className="report-section">
+            <section className="report-section" id={`report-section-${freeTextSectionNumber}`}>
               <h2 className="report-section-title">{freeTextSectionNumber}. 자유의견</h2>
               <ReportEditableText
                 editing={editing}
@@ -1204,7 +1248,7 @@ export default function SurveyReportPage() {
                 value={activeReportSections.openEndedSummaryText ?? ''}
               />
               <div className="report-subsection">
-                <h3>{freeTextSectionNumber}-1. 자유의견 주요 유형</h3>
+                <h3 id={`report-section-${freeTextSectionNumber}-1`}>{freeTextSectionNumber}-1. 자유의견 주요 유형</h3>
                 <p className="report-analysis-note">
                   한 의견은 내용에 따라 최대 2개 유형으로 분류되어 유형별 건수 합계가 전체 자유의견 수와 다를 수 있습니다.
                 </p>
@@ -1233,7 +1277,7 @@ export default function SurveyReportPage() {
 
           {/* 종합 요약 및 개선방향 */}
           {analytics && (
-            <section className="report-section">
+            <section className="report-section" id={`report-section-${finalSectionNumber}`}>
               <h2 className="report-section-title">{finalSectionNumber}. 종합 요약 및 개선방향</h2>
               {editing && (
                 <div className="report-summary-actions">

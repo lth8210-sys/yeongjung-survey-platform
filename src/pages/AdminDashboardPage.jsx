@@ -207,31 +207,38 @@ function AdminDashboardPage() {
       </div>
 
       {error && <div className="form-message">{error}</div>}
+      {loading && <div className="inline-note" role="status">운영 현황을 불러오는 중입니다.</div>}
+
+      <nav className="dashboard-shortcuts" aria-label="자주 사용하는 업무">
+        <Link className="secondary-button" to="/admin/surveys">설문 관리</Link>
+        <Link className="secondary-button" to="/admin/responses">응답 관리</Link>
+        {canCreateSurvey && <Link className="secondary-button" to="/admin/reports">결과보고서 관리</Link>}
+      </nav>
 
       <div className="dashboard-grid dashboard-metrics-grid">
         <article className="dashboard-card metric-card">
           <span className="status-chip published-chip">진행 중</span>
           <h2>진행 중 폼 수</h2>
-          <strong className="metric-value">{openSurveys.length}개</strong>
+          <strong className="metric-value">{loading ? '조회 중' : error ? '확인 불가' : `${openSurveys.length}개`}</strong>
           <p>현재 공개 중이며 응답 또는 신청을 받고 있는 폼입니다.</p>
         </article>
         <article className="dashboard-card metric-card">
           <span className="status-chip draft-chip">마감 임박</span>
           <h2>접수 마감 임박 폼</h2>
-          <strong className="metric-value">{closingSoonSurveys.length}개</strong>
+          <strong className="metric-value">{loading ? '조회 중' : error ? '확인 불가' : `${closingSoonSurveys.length}개`}</strong>
           <p>3일 이내 접수가 종료되는 신청형 폼입니다.</p>
         </article>
         <article className="dashboard-card metric-card">
           <span className="status-chip published-chip">현재 집계</span>
           <h2>현재 유효 응답 수</h2>
-          <strong className="metric-value">{totalResponses}건</strong>
+          <strong className="metric-value">{loading ? '조회 중' : error ? '확인 불가' : `${totalResponses}건`}</strong>
           <p>일반 설문 응답과 신청형 현재 신청을 합산한 값입니다.</p>
         </article>
         <article className="dashboard-card metric-card">
           <span className="status-chip published-chip">정원 현황</span>
           <h2>신청형 전체 정원</h2>
           <strong className="metric-value">
-            {applicationQuota.used} / {applicationQuota.max || '제한 없음'}
+            {loading ? '조회 중' : error ? '확인 불가' : `${applicationQuota.used} / ${applicationQuota.max || '제한 없음'}`}
           </strong>
           <p>신청형 폼의 현재 신청 수와 설정된 정원을 합산한 값입니다.</p>
         </article>
@@ -239,20 +246,20 @@ function AdminDashboardPage() {
           <span className="status-chip closed-chip">슬롯 운영</span>
           <h2>마감된 슬롯 수</h2>
           <strong className="metric-value">
-            {closedSlots.length} / {slotItems.length || 0}
+            {loading ? '조회 중' : error ? '확인 불가' : `${closedSlots.length} / ${slotItems.length || 0}`}
           </strong>
           <p>신청 슬롯형 질문에서 이미 마감된 회차와 전체 슬롯 수입니다.</p>
         </article>
         <article className="dashboard-card metric-card">
           <span className="status-chip draft-chip">처리 대기</span>
           <h2>처리 상태 대기 건수</h2>
-          <strong className="metric-value">{pendingProcessingCount}건</strong>
+          <strong className="metric-value">{loading ? '조회 중' : error ? '확인 불가' : `${pendingProcessingCount}건`}</strong>
           <p>아직 `접수됨` 상태로 남아 있어 후속 확인이 필요한 신청 건입니다.</p>
         </article>
         <article className="dashboard-card metric-card">
           <span className="status-chip published-chip">오늘 신청</span>
           <h2>오늘 새 신청 건수</h2>
-          <strong className="metric-value">{todayNewApplications}건</strong>
+          <strong className="metric-value">{loading ? '조회 중' : error ? '확인 불가' : `${todayNewApplications}건`}</strong>
           <p>오늘 접수된 최신 신청·응답 건수를 기준으로 집계합니다.</p>
         </article>
       </div>
@@ -272,6 +279,8 @@ function AdminDashboardPage() {
           </div>
           {loading ? (
             <div className="empty-state compact-state">설문 현황을 불러오는 중입니다.</div>
+          ) : error ? (
+            <div className="empty-state compact-state">설문 현황을 확인하지 못했습니다.</div>
           ) : surveys.length === 0 ? (
             <div className="empty-state compact-state">등록된 설문이 없습니다.</div>
           ) : (
@@ -321,6 +330,8 @@ function AdminDashboardPage() {
           </div>
           {loading ? (
             <div className="empty-state compact-state">최근 응답을 불러오는 중입니다.</div>
+          ) : error ? (
+            <div className="empty-state compact-state">최근 응답을 확인하지 못했습니다.</div>
           ) : recentResponses.length === 0 ? (
             <div className="empty-state compact-state">아직 수집된 응답이 없습니다.</div>
           ) : (
@@ -356,6 +367,8 @@ function AdminDashboardPage() {
           </div>
           {loading ? (
             <div className="empty-state compact-state">신청 현황을 불러오는 중입니다.</div>
+          ) : error ? (
+            <div className="empty-state compact-state">신청 현황을 확인하지 못했습니다.</div>
           ) : topSlots.length === 0 ? (
             <div className="empty-state compact-state">신청 슬롯형 질문이 아직 없습니다.</div>
           ) : (
@@ -385,6 +398,8 @@ function AdminDashboardPage() {
           </div>
           {loading ? (
             <div className="empty-state compact-state">슬롯 잔여 현황을 불러오는 중입니다.</div>
+          ) : error ? (
+            <div className="empty-state compact-state">슬롯 잔여 현황을 확인하지 못했습니다.</div>
           ) : roomySlots.length === 0 ? (
             <div className="empty-state compact-state">잔여 인원이 표시되는 슬롯이 없습니다.</div>
           ) : (

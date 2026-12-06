@@ -54,8 +54,9 @@ import { fetchViewerGrantUids, hasOwnActiveViewerGrant, searchStaffDirectory, sy
 import { getOwnerTransferCandidates, resolveSurveyOwnerUid, transferSurveyOwner } from '../firebase/ownerTransfer';
 import { buildQuestionDisplayMap } from '../utils/questionNumbering';
 import { buildRawExportColumns, keepStoredResponseAnswerItems } from '../utils/rawExportColumns';
+import { getRawExportScope, rawExportFilename } from '../utils/rawExportScope';
 import { getRevealedIdentityAnswer, isPhoneExportColumn } from '../utils/excelPiiExport';
-import { buildSurveyAnalytics, formatAverage } from '../utils/surveyAnalytics';
+import { buildSurveyAnalytics, completeResponsesForAnalytics, formatAverage, getChoiceTypeLabel } from '../utils/surveyAnalytics';
 import {
   maskAnswerByQuestion,
   maskName,
@@ -830,6 +831,7 @@ function SurveyResponsesAdminPage() {
   const [responsePageSource, setResponsePageSource] = useState('surveyId');
   const [allResponses, setAllResponses] = useState([]);
   const [analyticsStatus, setAnalyticsStatus] = useState('loading');
+  const [analyticsError, setAnalyticsError] = useState('');
   const [freeTextExpanded, setFreeTextExpanded] = useState(false);
   const [showAllQuotaShortages, setShowAllQuotaShortages] = useState(false);
   const [statisticsExcelLoading, setStatisticsExcelLoading] = useState(false);
@@ -973,6 +975,8 @@ function SurveyResponsesAdminPage() {
           title: responseResult[0]?.surveyTitle ?? '',
         };
         setAnalyticsStatus('loading');
+        setAnalyticsError('');
+        setAllResponses([]);
         fetchAllResponsesForSurveyExport(exportSurvey)
           .then((all) => {
             setAllResponses(all);
@@ -981,6 +985,7 @@ function SurveyResponsesAdminPage() {
           .catch((err) => {
             console.warn('[allResponses] 전체 응답 조회 실패 — 분석/CSV는 로드된 목록 기준으로 표시됩니다.', err);
             setAnalyticsStatus('partial');
+            setAnalyticsError(['ambiguous-legacy-responses', 'legacy-responses-unverifiable'].includes(err?.code) ? err.message : '전체 응답을 불러오지 못했습니다. 권한과 연결을 확인해주세요.');
           });
       }
 
@@ -1489,8 +1494,7 @@ function SurveyResponsesAdminPage() {
     }
   };
 
-  const buildRawExportData = (revealedPiiByResponseId = {}) => {
-    const exportSource = allResponses.length > 0 ? allResponses : responses;
+  const buildRawExportData = (exportSource, revealedPiiByResponseId = {}) => {
     const orderedQuestions = buildRawExportColumns(survey.questions ?? [], exportSource);
     const addressQuestionId = survey.questions.find((question) => question.meta?.addressField)?.id ?? '';
 
@@ -1567,16 +1571,17 @@ function SurveyResponsesAdminPage() {
       return;
     }
 
-    const { exportSource, headerRow, dataRows } = buildRawExportData();
+    const scope = getRawExportScope(analyticsStatus, allResponses, responses);
+    const { exportSource, headerRow, dataRows } = buildRawExportData(scope.responses);
     withPrivacyCheck(() => {
-      downloadCsv(`${survey.title}-응답원본.csv`, [headerRow, ...dataRows]);
+      downloadCsv(rawExportFilename(survey.title, scope, 'csv'), [headerRow, ...dataRows]);
       createAuditLog({
         action: 'responses_csv_downloaded',
         surveyId,
         responseId: null,
         actor: auditActor,
         metadata: {
-          downloadType: 'raw',
+          downloadType: scope.complete ? 'raw' : 'raw_loaded',
           totalCount: exportSource.length,
         },
       });
@@ -1588,14 +1593,15 @@ function SurveyResponsesAdminPage() {
       return;
     }
 
+    const scope = getRawExportScope(analyticsStatus, allResponses, responses);
     withPrivacyCheck(async () => {
       try {
-        const exportSource = allResponses.length > 0 ? allResponses : responses;
+        const exportSource = scope.responses;
         const revealedPiiByResponseId = await loadOriginalPiiForExcel(exportSource);
-        const { headerRow, dataRows, phoneColumnIndexes } = buildRawExportData(revealedPiiByResponseId);
+        const { headerRow, dataRows, phoneColumnIndexes } = buildRawExportData(exportSource, revealedPiiByResponseId);
         const { downloadResponseExportExcel } = await import('../utils/responseExportExcel');
         await downloadResponseExportExcel({
-          filename: `${survey.title}-응답원본.xlsx`,
+          filename: rawExportFilename(survey.title, scope, 'xlsx'),
           sheetName: '응답 원본',
           headerRow,
           dataRows,
@@ -1608,11 +1614,11 @@ function SurveyResponsesAdminPage() {
   };
 
   const handleStatisticsExcelDownload = () => {
-    if (!survey) {
+    if (!survey || analyticsStatus !== 'ready') {
       return;
     }
 
-    const exportSource = allResponses.length > 0 ? allResponses : responses;
+    const exportSource = allResponses;
     withPrivacyCheck(async () => {
       try {
         setStatisticsExcelLoading(true);
@@ -1821,6 +1827,8 @@ function SurveyResponsesAdminPage() {
     const exportSurvey = survey ?? { id: surveyId, title: '' };
     if (!exportSurvey.id) return;
     setAnalyticsStatus('loading');
+    setAnalyticsError('');
+    setAllResponses([]);
     fetchAllResponsesForSurveyExport(exportSurvey)
       .then((all) => {
         setAllResponses(all);
@@ -1829,6 +1837,7 @@ function SurveyResponsesAdminPage() {
       .catch((err) => {
         console.warn('[allResponses] 새로고침 실패:', err);
         setAnalyticsStatus('partial');
+        setAnalyticsError(['ambiguous-legacy-responses', 'legacy-responses-unverifiable'].includes(err?.code) ? err.message : '전체 응답을 불러오지 못했습니다. 권한과 연결을 확인해주세요.');
       });
   };
 
@@ -1986,8 +1995,8 @@ function SurveyResponsesAdminPage() {
     }));
   }, [filteredResponses, selectedSlotFilter]);
   const analyticsSource = useMemo(
-    () => (allResponses.length > 0 ? allResponses : responses),
-    [allResponses, responses],
+    () => completeResponsesForAnalytics(analyticsStatus, allResponses),
+    [allResponses, analyticsStatus],
   );
   const applicationResponseCounts = useMemo(
     () => getApplicationResponseCounts(analyticsSource),
@@ -2107,7 +2116,7 @@ function SurveyResponsesAdminPage() {
   const applicationHistorySummary = `현재 신청 ${applicationResponseCounts.activeApplications}건 · 취소 ${applicationResponseCounts.cancelled}건 · 전체 접수 ${applicationResponseCounts.totalSubmitted}건`;
 
   return (
-    <section className="stack-section">
+    <section className="stack-section response-admin-page">
       <div className="section-heading">
         <div>
           <span className="eyebrow">응답 결과</span>
@@ -2299,6 +2308,11 @@ function SurveyResponsesAdminPage() {
         </div>
 
         <div className="card-actions">
+          {(searchTerm || statusFilter) && (
+            <button className="secondary-button" type="button" onClick={() => { setSearchTerm(''); setStatusFilter(''); }}>
+              검색·상태 필터 초기화
+            </button>
+          )}
           {isApplicationForm && (
             <>
               <button
@@ -2329,15 +2343,16 @@ function SurveyResponsesAdminPage() {
 
           {canDownloadForCurrentAccess && (
             <>
+              <strong className="response-toolbar-group-label">응답 파일 다운로드</strong>
               <button className="secondary-button" onClick={handleRawCsvDownload} type="button">
-                CSV 다운로드
+                {analyticsStatus === 'ready' ? 'CSV 다운로드' : `조회분 CSV (${responses.length}건)`}
               </button>
               <button className="secondary-button" onClick={handleRawExcelDownload} type="button">
-                Excel 다운로드
+                {analyticsStatus === 'ready' ? 'Excel 다운로드' : `조회분 Excel (${responses.length}건)`}
               </button>
               <button
                 className="secondary-button"
-                disabled={statisticsExcelLoading}
+                disabled={statisticsExcelLoading || analyticsStatus !== 'ready'}
                 onClick={handleStatisticsExcelDownload}
                 type="button"
               >
@@ -2347,6 +2362,7 @@ function SurveyResponsesAdminPage() {
           )}
           {isApplicationForm && canDownloadForCurrentAccess && (
             <>
+              <strong className="response-toolbar-group-label">신청 명단 다운로드</strong>
               <button className="secondary-button" onClick={handleApplicantCsvDownload} type="button">
                 명단 CSV
               </button>
@@ -2357,6 +2373,7 @@ function SurveyResponsesAdminPage() {
           )}
           {selectedSlotFilter && canDownloadForCurrentAccess && (
             <>
+              <strong className="response-toolbar-group-label">선택한 슬롯 다운로드</strong>
               <button className="secondary-button" onClick={handleSlotCsvDownload} type="button">
                 슬롯 CSV
               </button>
@@ -2366,6 +2383,8 @@ function SurveyResponsesAdminPage() {
             </>
           )}
         </div>
+        {canDownloadForCurrentAccess && analyticsStatus !== 'ready' && <p className="response-download-status" role="status">전체 응답 조회가 완료되지 않아 원본 CSV·Excel은 현재 불러온 {responses.length}건만 포함합니다. 전체 파일이 아닙니다.</p>}
+        {canDownloadForCurrentAccess && analyticsStatus === 'ready' && <p className="meta-description">원본 파일은 이 설문 ID에 연결된 응답 기준입니다. ID가 없는 과거 응답은 자동으로 포함하지 않습니다.</p>}
         {statisticsExcelMessage && (
           <p className="response-download-status">{statisticsExcelMessage}</p>
         )}
@@ -2473,6 +2492,13 @@ function SurveyResponsesAdminPage() {
 
       {activeTab === 'analytics' && (
       <>
+      <div className="panel analytics-status" role="status">
+        {analyticsStatus === 'loading' && '전체 응답을 조회하고 있습니다.'}
+        {analyticsStatus === 'partial' && <><p>{analyticsError} 일부 목록은 통계에 사용하지 않습니다.</p><button className="secondary-button" onClick={handleAnalyticsRefresh} type="button">다시 조회</button></>}
+        {analyticsStatus === 'ready' && (allResponses.length ? `전체 ${allResponses.length}건 조회 완료` : '응답이 없습니다.')}
+      </div>
+      {analyticsStatus === 'ready' && <p className="meta-description">이 설문 ID에 연결된 응답 기준입니다. ID가 없는 과거 응답은 소속을 확인할 수 없어 자동으로 포함하지 않습니다.</p>}
+      {analyticsStatus === 'ready' && surveyAnalytics.choiceRows.length > 0 && <div className="panel choice-analysis"><div className="builder-header-row"><div><h2>문항별 객관식 분석</h2><p className="meta-description">비율은 각 문항의 유효응답자 기준입니다. 복수선택 합계는 100%를 초과할 수 있습니다.</p></div><button className="secondary-button" onClick={handleReportSettingsOpen} type="button">결과보고서 생성</button></div>{surveyAnalytics.choiceRows.map((row) => <section className="choice-analysis-question" key={row.question.id}><h3>{row.question.title} <small>({getChoiceTypeLabel(row.question.type)})</small></h3><dl className="choice-analysis-counts">{[['전체 응답', row.totalCount], ['유효응답', row.validCount], ['무응답', row.unanswered], ['미노출', row.notShown], ['구분 불가', row.unknown]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}명</dd></div>)}</dl><div className="response-table-wrapper"><table className="response-table choice-analysis-table"><thead><tr><th scope="col">선택지</th><th scope="col">응답 수</th><th scope="col">비율</th></tr></thead><tbody>{row.options.map((option) => <tr key={option.label}><th scope="row">{option.label}</th><td>{option.count}명</td><td>{(option.percent * 100).toFixed(1)}%</td></tr>)}</tbody></table></div></section>)}</div>}
       {optionQuotaQuestions.length > 0 && (
         <div className="panel">
           <div className="builder-header-row">

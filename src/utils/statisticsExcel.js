@@ -7,11 +7,11 @@ import {
   getResponseStatusMeta,
   isNonResponseQuestionType,
   isScaleQuestionType,
-  QUESTION_TYPES,
 } from '../firebase/surveys';
 import { buildRawExportColumns, keepStoredResponseAnswerItems } from './rawExportColumns';
 import {
   buildSurveyAnalytics,
+  buildChoiceAnalytics,
   generateRuleBasedReportSummary,
 } from './surveyAnalytics';
 import { sanitizeRow, sanitizeCellValue } from './csvSafeCell';
@@ -28,12 +28,6 @@ const COLORS = {
   text: '111827',
 };
 const FONT_NAME = '맑은 고딕';
-const SELECTABLE_TYPES = new Set([
-  QUESTION_TYPES.SINGLE_CHOICE,
-  QUESTION_TYPES.MULTIPLE_CHOICE,
-  QUESTION_TYPES.DROPDOWN,
-  QUESTION_TYPES.APPLICATION_SLOT_CHOICE,
-]);
 
 function toValidDate(value) {
   if (!value) return null;
@@ -191,47 +185,11 @@ function getCurrentResponseQuestions(survey) {
   return (survey.questions ?? []).filter((question) => !isNonResponseQuestionType(question.type));
 }
 
-function getRawAnswer(response, questionId) {
-  return (response.answers ?? []).find((item) => item.questionId === questionId)?.answer;
-}
-
-function getChoiceValues(answer) {
-  if (Array.isArray(answer)) {
-    return answer.map((value) => String(value ?? '').trim()).filter(Boolean);
-  }
-  const normalized = String(answer ?? '').trim();
-  return normalized ? [normalized] : [];
-}
-
 function buildChoiceFrequencyRows(questions, responses) {
-  const rows = [];
-  questions
-    .filter((question) => SELECTABLE_TYPES.has(question.type))
-    .forEach((question) => {
-      const counts = new Map();
-      let respondentCount = 0;
-      responses.forEach((response) => {
-        const values = getChoiceValues(getRawAnswer(response, question.id));
-        if (!values.length) return;
-        respondentCount += 1;
-        values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
-      });
-      const configuredOptions = (question.options ?? [])
-        .map((option) => String(option?.label ?? option?.value ?? option ?? '').trim())
-        .filter(Boolean);
-      const options = [...new Set([...configuredOptions, ...counts.keys()])];
-      options.forEach((option) => {
-        const count = counts.get(option) ?? 0;
-        rows.push([
-          question.title || question.label || question.id,
-          option,
-          count,
-          respondentCount > 0 ? count / respondentCount : 0,
-          respondentCount,
-        ]);
-      });
-    });
-  return rows;
+  return buildChoiceAnalytics(questions, responses).flatMap((row) => row.options.map((option) => [
+    row.question.title || row.question.label || row.question.id,
+    option.label, option.count, option.percent, row.validCount, row.totalCount, row.unanswered, row.notShown, row.unknown,
+  ]));
 }
 
 function getSatisfactionRows(analytics) {
@@ -282,7 +240,7 @@ function addFrequencySection(sheet, startRow, title, rows) {
 
 function createOverviewSheet(workbook, survey, responses, generatedAt) {
   const sheet = workbook.addWorksheet('설문 개요');
-  addTitle(sheet, '설문 통계분석 Excel', '영중폼 설문 응답 분석 자료');
+  addTitle(sheet, '설문 통계분석 Excel', '설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다.');
   const rows = [
     ['설문명', survey.title ?? ''],
     ['응답 수', responses.length],
@@ -329,9 +287,9 @@ function createChoiceSheet(workbook, questions, responses) {
   addTitle(
     sheet,
     '객관식 빈도분석',
-    '다중선택 문항은 한 응답자가 여러 항목을 선택할 수 있어 비율 합계가 100%를 초과할 수 있습니다.',
+    '설문 ID에 연결된 응답 기준이며 ID 없는 과거 응답은 자동 포함하지 않습니다. 다중선택 비율 합계는 100%를 초과할 수 있습니다.',
   );
-  const headers = ['문항', '선택지', '응답 수', '비율(%)', '문항 응답자 수'];
+  const headers = ['문항', '선택지', '응답 수', '비율(%)', '문항 응답자 수', '전체 응답자 수', '무응답', '미노출', '구분 불가'];
   sheet.getRow(3).values = headers;
   styleHeaderRow(sheet.getRow(3));
   const rows = buildChoiceFrequencyRows(questions, responses);
@@ -343,9 +301,9 @@ function createChoiceSheet(workbook, questions, responses) {
     setColumnNumberFormat(sheet, 4, 4, 3 + rows.length, '0.0%');
   }
   finalizeSheet(sheet, {
-    widths: [42, 32, 12, 12, 16],
+    widths: [42, 32, 12, 12, 16, 16, 12, 12, 12],
     freezeRow: 3,
-    autoFilterRange: `A3:E${Math.max(3, 3 + rows.length)}`,
+    autoFilterRange: `A3:I${Math.max(3, 3 + rows.length)}`,
   });
 }
 

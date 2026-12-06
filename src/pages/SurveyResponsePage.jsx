@@ -213,6 +213,7 @@ function SurveyResponsePage() {
   const [answers, setAnswers] = useState({});
   const [otherInputs, setOtherInputs] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
+  const [focusErrorId, setFocusErrorId] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -1669,6 +1670,7 @@ function SurveyResponsePage() {
       const invalidQuestionId = findFirstInvalidQuestionId(currentSectionQuestions);
       if (invalidQuestionId) {
         moveToQuestionSection(invalidQuestionId);
+        setFocusErrorId(invalidQuestionId);
       }
       return;
     }
@@ -1732,6 +1734,16 @@ function SurveyResponsePage() {
     setCurrentSectionIndex(sectionIndex);
     scrollToTop();
   };
+
+  useEffect(() => {
+    if (!focusErrorId) return;
+    const target = document.getElementById(`question-${focusErrorId}`);
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setFocusErrorId('');
+    }
+  }, [focusErrorId, currentSectionSafeIndex, fieldErrors]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -1828,6 +1840,7 @@ function SurveyResponsePage() {
       const invalidQuestionId = findFirstInvalidQuestionId();
       if (invalidQuestionId) {
         moveToQuestionSection(invalidQuestionId);
+        setFocusErrorId(invalidQuestionId);
       }
       setSubmitting(false);
       submitLockedRef.current = false;
@@ -1911,8 +1924,7 @@ function SurveyResponsePage() {
           title: String(question.title ?? '').slice(0, 40),
           type: question.type,
         })),
-        answers: resolvedAnswersByQuestionId,
-        payload,
+        answerCount: Object.keys(resolvedAnswersByQuestionId).length,
       });
     }
 
@@ -2016,7 +2028,7 @@ function SurveyResponsePage() {
     const normalizedType = getNormalizedQuestionType(question);
     const displayInfo = questionDisplayMap[question.id] ?? null;
     const titleWithNumber = (
-      <span className="response-question-title">
+      <span className="response-question-title" id={`title-${questionKey}`}>
         {displayInfo && (
           <span className="response-question-number">{displayInfo.shortLabel}.</span>
         )}
@@ -2027,7 +2039,7 @@ function SurveyResponsePage() {
 
     if (normalizedType === QUESTION_TYPES.CONSENT_CHECKBOX || question.meta?.consentApproval) {
       return (
-        <div className="field consent-field" id={`question-${question.id}`} key={`${survey.id}-${questionKey}`}>
+        <div className="field consent-field" id={`question-${question.id}`} key={`${survey.id}-${questionKey}`} role="group" aria-labelledby={`title-${questionKey}`} aria-describedby={fieldErrors[questionKey] ? `error-${questionKey}` : undefined} tabIndex={-1}>
           {titleWithNumber}
           {question.description && <small>{question.description}</small>}
           {renderQuestionInput(question, index)}
@@ -2049,7 +2061,7 @@ function SurveyResponsePage() {
     }
 
     return (
-      <div className="field" id={`question-${question.id}`} key={`${survey.id}-${questionKey}`}>
+      <div className="field" id={`question-${question.id}`} key={`${survey.id}-${questionKey}`} role="group" aria-labelledby={`title-${questionKey}`} aria-describedby={fieldErrors[questionKey] ? `error-${questionKey}` : undefined} tabIndex={-1}>
         {titleWithNumber}
         {question.description && (
           <small>{question.description}</small>
@@ -2287,7 +2299,7 @@ function SurveyResponsePage() {
 
           {responseMode === 'paged' && currentSection ? (
             <>
-              <div className="field">
+              <div className="field" aria-live="polite">
                 <div className="section-block">
                   <strong>{currentSection.title}</strong>
                   {currentSection.description && (
